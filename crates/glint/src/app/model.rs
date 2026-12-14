@@ -188,6 +188,9 @@ pub struct Player {
     pub next_stream_data: Option<ym_audio::AudioData>,
     /// Fraction of the current track's audio buffered so far (`0.0..=1.0`).
     pub buffered_frac: f32,
+    /// Consecutive track load/decode failures in a row; caps automatic skipping so an offline or
+    /// I/O error cannot spin through the entire queue.
+    pub fail_streak: u8,
 }
 
 #[derive(Default)]

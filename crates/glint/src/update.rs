@@ -357,9 +357,10 @@ mod mobile {
             let (Some(asset), Some(app)) = (asset, self.app.clone()) else { return };
             self.update = Ui::Downloading { release: info.clone(), done: 0, total: asset.size, verifying: false };
             let progress_app = app.clone();
+            let updates_dir = self.store.updates_dir();
             self.job(
                 async move {
-                    let dest = glint_update::download_path(Method::AndroidApk, &asset)?;
+                    let dest = glint_update::download_path(updates_dir.as_deref(), &asset)?;
                     let mut last = Instant::now() - Duration::from_secs(1);
                     let info_for_progress = info.clone();
                     glint_update::download(&asset, &dest, move |done, total| {

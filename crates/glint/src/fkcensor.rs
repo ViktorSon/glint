@@ -3,7 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use ym_api::fkcensor::{AlbumMeta, ArtistRef, Catalog, Replacement};
 use ym_api::{Album, Artist, ArtistPage, SearchResult, Track};
@@ -16,23 +17,42 @@ pub struct FkCensor {
     catalog: Arc<RwLock<Catalog>>,
     loaded: Arc<AtomicBool>,
     load_lock: Arc<tokio::sync::Mutex<()>>,
+    failed_until: Arc<Mutex<Option<Instant>>>,
 }
 
 impl FkCensor {
-    /// Ensures the remote catalog has been fetched at least once before serving a request.
+    /// Ensures the remote catalog has been attempted at least once before serving a request.
+    /// Bounded to a short timeout with a cooldown on failure so an unreachable GitHub host
+    /// never stalls opening artist/album pages or starting playback.
     pub async fn ensure_loaded(&self, client: &ym_api::Client) {
         if self.loaded.load(Ordering::Acquire) {
+            return;
+        }
+        if self.failed_until.lock().ok().and_then(|g| *g).is_some_and(|until| Instant::now() < until) {
             return;
         }
         let _guard = self.load_lock.lock().await;
         if self.loaded.load(Ordering::Acquire) {
             return;
         }
-        let _ = self.refresh(client).await;
+        if self.failed_until.lock().ok().and_then(|g| *g).is_some_and(|until| Instant::now() < until) {
+            return;
+        }
+        let ok = tokio::time::timeout(Duration::from_millis(1500), self.refresh(client)).await.is_ok();
+        if (!ok || !self.loaded.load(Ordering::Acquire))
+            && let Ok(mut until) = self.failed_until.lock()
+        {
+            *until = Some(Instant::now() + Duration::from_secs(180));
+        }
     }
 
     pub async fn refresh(&self, client: &ym_api::Client) -> bool {
-        let Ok(next) = client.fkcensor_catalog().await else { return false };
+        let Ok(next) = client.fkcensor_catalog().await else {
+            if let Ok(mut until) = self.failed_until.lock() {
+                *until = Some(Instant::now() + Duration::from_secs(180));
+            }
+            return false;
+        };
         let Ok(mut current) = self.catalog.write() else { return false };
         self.loaded.store(true, Ordering::Release);
         if *current == next {

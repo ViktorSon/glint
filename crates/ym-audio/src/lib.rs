@@ -33,7 +33,7 @@ pub use drive::Drive;
 pub use engine::Engine;
 pub use eq::{BAND_HZ, BANDS, EqSettings, MAX_GAIN_DB, PRESETS};
 pub use source::AudioData;
-pub use stream::{StreamBuf, StreamHandle, StreamWriter};
+pub use stream::{StreamBuf, StreamHandle, StreamWriter, set_stream_dir};
 pub use tone::{Tone, midi};
 pub use waveform::waveform;
 

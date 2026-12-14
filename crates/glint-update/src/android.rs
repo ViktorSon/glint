@@ -151,8 +151,8 @@ fn trusted(a: &ApiAsset) -> Option<Asset> {
     })
 }
 
-pub fn download_path(_method: Method, asset: &Asset) -> Result<PathBuf> {
-    let dir = std::env::temp_dir().join("glint-update");
+pub fn download_path(base_dir: Option<&Path>, asset: &Asset) -> Result<PathBuf> {
+    let dir = base_dir.map_or_else(|| std::env::temp_dir().join("glint-update"), Path::to_path_buf);
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join(&asset.name))
 }

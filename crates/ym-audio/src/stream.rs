@@ -8,7 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 /// How long a reader waits for new bytes before treating the download as stalled.
@@ -465,8 +465,18 @@ impl Seek for StreamReader {
     }
 }
 
+static STREAM_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Sets the writable directory used for progressive on-disk audio stream buffers.
+///
+/// Must be called before streaming on platforms like Android where `std::env::temp_dir()` points
+/// to a non-writable system path (`/data/local/tmp`).
+pub fn set_stream_dir(dir: PathBuf) {
+    let _ = STREAM_DIR.set(dir);
+}
+
 fn temp_stream_dir() -> PathBuf {
-    std::env::temp_dir().join("glint-stream")
+    STREAM_DIR.get().cloned().unwrap_or_else(|| std::env::temp_dir().join("glint-stream"))
 }
 
 fn open_temp_file() -> io::Result<File> {

@@ -3,6 +3,7 @@ Glint 0.14.0 adds Android support, a dedicated Downloads Manager page, a unified
 New:
 
 - Android app build with adaptive launcher icons, MediaSession lock-screen and notification controls, Bluetooth and headset media buttons, in-app APK updater, and multi-level haptic feedback.
+- Cross-device playback sync via Yandex Ynison: opening Glint or the official Yandex Music app on another device picks up the same track, queue, and position.
 - Dedicated Downloads Manager page with tabs for active Queue, Albums, Singles, Artists, and Tracks, plus search, sorting, genre and mood filters, and per-group play or delete actions.
 - Dynamic Island status capsule at the top of the window for toasts and active downloads, with a live progress bar and one-click jump to the Downloads Manager.
 - Live download progress rings on Liked, Album, and Playlist pages with one-click cancellation that keeps already finished tracks.
@@ -22,10 +23,16 @@ Changed:
 - Simplified empty-state vector illustrations to cleaner, minimal line shapes.
 - Matched the height of segmented tab switchers (such as "Created by you / You liked") to adjacent search fields and toolbar buttons.
 - Removed card padding and fixed list bleed margins so covers, dividers, track rows, headers, and action buttons align flush along both left and right page edges.
-- Updated RUNE to commit `42be125` with Windows DX12 GPU text retention fixes, faster text layout and virtual list anchoring, and reduced dependency overhead.
+- Replaced the full-width top window bar on desktop with an adaptive top-left chrome tab sized to the back/forward buttons and page title, with smooth concave corners and a matching dark bottom-left curve along the sidebar.
+- Removed duplicated desktop headings on Downloads, Collection Downloads, and Favorite Artists so the page content aligns straight below the window header.
+- Redesigned the sign-in screen from scratch with an animated dithered aurora gradient backdrop, floating glass card, browser URL preview, live token detection, and plain three-step instructions.
+- Redesigned the mobile Now Playing screen with larger cover art, dark-glass top controls, a centered audio quality pill in the seek row, a larger Play/Pause button, and a clean three-icon bottom bar for Lyrics, Download, and Queue.
+- Updated RUNE to commit `4c5ef09` with Windows DX12 GPU text retention fixes, faster text layout and virtual list anchoring, and reduced dependency overhead.
 
 Fixed:
 
+- Fixed streaming playback crashes on Android by storing progressive stream buffers and update APKs in the app cache directory instead of `/data/local/tmp`, and capped consecutive auto-skips after repeated playback failures.
+- Fixed Artist, Album, and Playlist pages hanging on mobile networks when `raw.githubusercontent.com` is slow or unreachable by adding a short timeout and retry cooldown to `fkcensor` list fetches, and added the missing top-left back button on mobile detail pages.
 - Fixed crashes when navigating between playlists, artists, and virtualized lists by updating RUNE's nested growth handling and restoring growth specs on all vertical virtual lists.
 - Fixed freezes on the Downloads page with large offline libraries by caching album/single/artist grouping and virtualizing the active download queue.
 - Fixed backdrop blur disappearing or popping in late while opening dialogs, settings, menus, and glass controls during motion.

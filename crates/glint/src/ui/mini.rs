@@ -226,20 +226,25 @@ impl State {
                 // window draws none at rest, so it stalled halfway between style sizes.
                 win.resize_instant(self.settings.mini_style.size());
                 win.set_always_on_top(self.settings.mini_always_on_top);
-                // The window is made again on every open: put it back where it was left.
+                // The window is made again on every open: put it back where it was left,
+                // clamped strictly inside the nearest monitor's work area.
+                let sz = self.settings.mini_style.size();
                 match self.settings.mini_pos {
-                    Some(pos) if mini_pos_on_screen(pos) => win.set_position(pos),
+                    Some(pos) if mini_pos_on_screen(pos) => win.set_position(crate::desktop::place::clamp_pos(pos, sz)),
                     _ => win.place(
                         rune::DisplayTarget::Primary,
                         rune::OverlayPlacement::Edge { edge: rune::ScreenEdge::Bottom, margin: 72.0, align: rune::Align::End, inset: 24.0 },
                     ),
                 }
                 win.open();
+                #[cfg(windows)]
+                crate::desktop::resize::install_mini_clamp(win);
             }
-            if let Some(app) = &self.app
+            if let Some(app) = self.app.clone()
                 && app.is_visible()
             {
-                self.remax = crate::desktop::place::hold(app);
+                self.remax = crate::desktop::place::hold(&app);
+                crate::ui::splash::arm_reopen(self);
                 app.hide();
             }
             self.trim_hidden_memory();
@@ -251,18 +256,30 @@ impl State {
                 }
                 win.close();
             }
-            if let Some(app) = &self.app
+            if let Some(app) = self.app.clone()
                 && !app.is_visible()
                 && !self.keeps_running_when_closed()
             {
+                self.arm_reopen_if_gpu_cold();
                 app.open();
             }
+        }
+    }
+
+    fn arm_reopen_if_gpu_cold(&mut self) {
+        let cold = !crate::fx::gpu_up()
+            || !crate::fx::glass_settled()
+            || (self.np_open && self.current().is_some() && !crate::fx::stage_settled())
+            || (self.session == crate::app::Session::Live && self.page == crate::app::Page::Home && !crate::fx::wave_settled());
+        if cold && self.launch.is_none() {
+            crate::ui::splash::arm_reopen(self);
         }
     }
 
     /// Closes the mini player and opens the main window.
     pub fn expand_mini_player(&mut self) {
         self.set_mini_player(false);
+        self.arm_reopen_if_gpu_cold();
         if let Some(app) = &self.app {
             app.open();
         }
@@ -287,9 +304,11 @@ impl State {
                 win.close();
                 win.resize_instant(style.size());
                 if let Some(pos) = pos {
-                    win.set_position(pos);
+                    win.set_position(crate::desktop::place::clamp_pos(pos, style.size()));
                 }
                 win.open();
+                #[cfg(windows)]
+                crate::desktop::resize::install_mini_clamp(win);
             } else {
                 win.resize_instant(style.size());
             }
@@ -417,7 +436,7 @@ impl State {
 
 /// Whether a saved mini-player position is still on a display (a monitor unplugged since).
 fn mini_pos_on_screen(position: (i32, i32)) -> bool {
-    crate::desktop::place::on_screen(&crate::store::SavedWindow { position, size: (160, 60), maximized: false })
+    crate::desktop::place::rect_on_screen(position, (160, 60))
 }
 
 fn mini_wheel(m: &mut MiniState, e: WheelEvent, _tx: &mut Tx) -> bool {
@@ -753,7 +772,7 @@ fn view_compact(m: &MiniState, w: f32, h: f32, corner: f32) -> El {
                 .px(10.0)
                 .gap(9.0)
                 .items_center()
-                .child(mini_cover_btn(m, 46.0, 9.0))
+                .child(mini_cover_btn(m, 46.0, (corner - 10.0).max(6.0)))
                 .child(
                     col()
                         .grow(1.0)
@@ -803,7 +822,7 @@ fn view_standard(m: &MiniState, w: f32, h: f32, corner: f32) -> El {
         .w_full()
         .gap(11.0)
         .items_center()
-        .child(mini_cover_btn(m, 54.0, 10.0))
+        .child(mini_cover_btn(m, 54.0, (corner - 10.0).max(6.0)))
         .child(
             col()
                 .grow(1.0)
@@ -825,7 +844,7 @@ fn view_standard(m: &MiniState, w: f32, h: f32, corner: f32) -> El {
     el().w(w)
         .h(h)
         .child(ambient_wash(m, w, h, corner))
-        .child(col().w(w).h(h).px(12.0).py(11.0).justify_between().child(top).child(mini_seek_bar(m, w - 24.0, true, false)).child(controls))
+        .child(col().w(w).h(h).px(10.0).py(10.0).justify_between().child(top).child(mini_seek_bar(m, w - 20.0, true, false)).child(controls))
         .child(chrome_pill(m, false).absolute(w - pill_w - 8.0, 8.0))
 }
 

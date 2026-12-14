@@ -8,7 +8,7 @@ use super::notice;
 use crate::app::State;
 use crate::i18n::S;
 use crate::theme::{self as th, Pal};
-use crate::ui::kit::{self, GlowPress as _, Hover as _, ROW_H, TITLE_H, label};
+use crate::ui::kit::{self, GlowPress as _, Hover as _, TITLE_H, label};
 use crate::ui::shapes::Ill;
 
 /// Top breathing room inside the queue viewport (starts right below the title bar).
@@ -16,7 +16,7 @@ pub const QUEUE_TOP: f32 = 24.0;
 
 /// Scroll offset showing the track before `cur` peeking gently above Now Playing.
 pub fn queue_offset(cur: usize) -> f32 {
-    cur.saturating_sub(1) as f32 * ROW_H
+    cur.saturating_sub(1) as f32 * kit::row_h()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,9 +50,10 @@ pub(super) fn queue_view(s: &State, p: &Pal, x: f32, w: f32, h: f32) -> El {
     let after = n - cur - 1;
     let total = cur + 2 + if after > 0 { 1 + after } else { 0 };
     let under = kit::under();
+    let rh = kit::row_h();
     let rows = col().key("np-queue-rows").w_full().growth(GrowthSpec::default()).virtual_rows(
         total,
-        ROW_H,
+        rh,
         move |s: &State, i: usize| match queue_item(cur, i) {
             QueueItem::Track(q) => {
                 let id = s.player.queue.get(q).map_or("", |t| t.id.as_str());
@@ -66,7 +67,7 @@ pub(super) fn queue_view(s: &State, p: &Pal, x: f32, w: f32, h: f32) -> El {
             kit::built_under(under, || match queue_item(cur, i) {
                 QueueItem::Track(q) => match s.player.queue.get(q) {
                     Some(t) => kit::queue_row(s, t, q, q < cur),
-                    None => el().h(ROW_H),
+                    None => el().h(rh),
                 },
                 QueueItem::Now => now_heading(s),
                 QueueItem::Next => next_heading(s, s.player.queue.len().saturating_sub(cur + 1)),
@@ -105,7 +106,7 @@ fn passing(s: &State, head: El) -> El {
 }
 
 fn now_heading(s: &State) -> El {
-    col().key("q-now-h").w_full().h(ROW_H).px(kit::ROW_PAD).justify_end().pb(6.0).child(passing(
+    col().key("q-now-h").w_full().h(kit::row_h()).px(kit::ROW_PAD).justify_end().pb(6.0).child(passing(
         s,
         row().w_full().h(26.0).pr(HEAD_END).items_center().child(label(S::NowPlaying.get(s.lang), th::H2, th::text2())),
     ))
@@ -141,7 +142,7 @@ fn next_heading(s: &State, after: usize) -> El {
     col()
         .key("q-next-h")
         .w_full()
-        .h(ROW_H)
+        .h(kit::row_h())
         .px(kit::ROW_PAD)
         .justify_end()
         .pb(6.0)

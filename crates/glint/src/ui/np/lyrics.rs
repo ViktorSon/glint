@@ -314,9 +314,13 @@ pub(super) fn lyrics_view(s: &State, p: &Pal, x: f32, w: f32, h: f32) -> El {
             // Scale lyric typography smoothly with the lyrics panel width and window height so
             // narrow or compact windows stay readable without awkward 2-word wraps, while large
             // screens keep the full desktop scale.
-            let scale_w = (w / 620.0).clamp(0.56, 1.0);
-            let scale_h = (h / 760.0).clamp(0.68, 1.0);
-            let win_scale = ((scale_w.min(scale_h) * 50.0).round() / 50.0).clamp(0.56, 1.0);
+            let win_scale = if kit::is_mobile() {
+                ((w / 400.0).clamp(0.86, 1.06) * 50.0).round() / 50.0
+            } else {
+                let scale_w = (w / 620.0).clamp(0.56, 1.0);
+                let scale_h = (h / 760.0).clamp(0.68, 1.0);
+                ((scale_w.min(scale_h) * 50.0).round() / 50.0).clamp(0.56, 1.0)
+            };
             let scale_key = (win_scale * 100.0).round() as u16;
             let scale_text = |mut st: rune::TextStyle| {
                 st.size = (st.size * win_scale).round().max(15.0);

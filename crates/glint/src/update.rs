@@ -1,124 +1,399 @@
-//! Updates from the GitHub releases: a look when Glint starts, and a button in Settings that
-//! downloads the new version, puts it in place and restarts. The work itself is `glint-update`;
-//! this is the state the Settings page shows and the jobs that move it along.
+//! Updates powered by `rune-update` on desktop (background check, streaming download, prewarm,
+//! instant atomic swap and rollback) and verified APK handoff on Android.
 
-use std::time::{Duration, Instant};
+use glint_update::{Method, ReleaseInfo};
 
-use glint_update::{Method, Release};
-
-use crate::app::State;
 use crate::i18n::S;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Ui {
     #[default]
     Idle,
     Checking,
-    /// Looked, and this is the newest.
+    /// Checked, and this copy is the latest.
     Latest,
-    Available(Release),
+    /// A newer version that needs a manual download (or Android APK install).
+    Available(ReleaseInfo),
     Downloading {
-        release: Release,
+        release: ReleaseInfo,
         done: u64,
         total: u64,
+        verifying: bool,
     },
-    /// The new copy is starting; Glint is about to quit.
+    /// Already downloaded, verified, and prewarmed: clicking restarts into it immediately.
+    Ready(ReleaseInfo),
+    /// The replacement build is swapping in; Glint is quitting.
     Installing,
     Failed(S),
 }
 
 impl Ui {
-    /// A check or an install is under way: no second one starts.
+    /// A check, download, or swap is under way.
     pub fn busy(&self) -> bool {
         matches!(self, Ui::Checking | Ui::Downloading { .. } | Ui::Installing)
     }
 }
 
-/// What a failed step says to the user: offline is its own message, the rest is "could not".
-fn failure(e: &glint_update::Error) -> S {
-    match e {
-        glint_update::Error::Network(_) => S::Offline,
-        _ => S::UpdateFailed,
-    }
-}
+#[cfg(not(target_os = "android"))]
+mod desktop {
+    use std::sync::Arc;
 
-impl State {
-    /// The look at start-up. Not in headless runs, and not when switched off in Settings.
-    pub fn auto_check_updates(&mut self) {
-        if self.headless || !self.settings.auto_update {
-            return;
-        }
-        self.check_updates(false);
+    use glint_update::rune_update::machine::View;
+    use glint_update::rune_update::platform::StageStep;
+    use glint_update::rune_update::service::{Answer, Ticket};
+    use glint_update::{ReleaseInfo, Service};
+    use rune::Tx;
+
+    use super::Ui;
+    use crate::app::State;
+    use crate::i18n::S;
+
+    const FALLBACK_RELEASES_URL: &str = "https://github.com/orphytype/glint/releases";
+
+    pub struct Updater {
+        service: Service,
+        manual_ticket: Option<Ticket>,
+        last_progress_rev: u64,
+        toasted_version: Option<String>,
+        saw_ready_once: bool,
     }
 
-    /// Asks GitHub for the newest release. A look at start-up says nothing when it fails (an
-    /// offline start is no news); the button in Settings says why.
-    pub fn check_updates(&mut self, by_hand: bool) {
-        if self.update.busy() || self.app.is_none() {
-            return;
+    impl Updater {
+        pub fn start(state: &State) -> Option<Self> {
+            if !glint_update::is_allowed(state.headless) {
+                return None;
+            }
+            let app = state.app.clone()?;
+            let waker: Arc<dyn Fn() + Send + Sync> = Arc::new(move || app.wake());
+            let service = Service::start(
+                env!("CARGO_PKG_VERSION"),
+                state.store.updates_dir(),
+                state.settings.auto_update,
+                Some(waker),
+            );
+            Some(Self {
+                service,
+                manual_ticket: None,
+                last_progress_rev: 0,
+                toasted_version: None,
+                saw_ready_once: false,
+            })
         }
-        self.update = Ui::Checking;
-        let method = self.update_method;
-        self.job(async move { glint_update::check(env!("CARGO_PKG_VERSION"), method).await }, move |s, _, res| {
-            s.update = match res {
-                Ok(Some(release)) => {
-                    crate::diag_log::event("update", &format!("available version={}", release.version));
-                    if !by_hand {
-                        let text = s.tr(S::UpdateToast);
-                        s.toast(text);
-                    }
-                    Ui::Available(release)
-                }
-                Ok(None) => Ui::Latest,
-                Err(e) if by_hand => {
-                    crate::diag_log::event("update", &format!("check failed: {e}"));
-                    Ui::Failed(failure(&e))
-                }
-                Err(_) => Ui::Idle,
+    }
+
+    fn release_for(service: &Service, version: &str) -> ReleaseInfo {
+        if let Some(info) = service.release_info()
+            && info.version.trim_start_matches(['v', 'V']) == version.trim_start_matches(['v', 'V'])
+        {
+            return info;
+        }
+        let clean = version.trim_start_matches(['v', 'V']);
+        ReleaseInfo {
+            version: clean.to_owned(),
+            page_url: if clean.is_empty() {
+                FALLBACK_RELEASES_URL.to_owned()
+            } else {
+                format!("{FALLBACK_RELEASES_URL}/tag/v{clean}")
+            },
+            notes: String::new(),
+        }
+    }
+
+    fn classify_error(msg: &str) -> S {
+        let lower = msg.to_ascii_lowercase();
+        if lower.contains("dns")
+            || lower.contains("connect")
+            || lower.contains("timeout")
+            || lower.contains("network")
+            || lower.contains("unreachable")
+            || lower.contains("tls")
+        {
+            S::Offline
+        } else {
+            S::UpdateFailed
+        }
+    }
+
+    impl State {
+        /// Starts the background `rune-update` service once at launch.
+        pub fn auto_check_updates(&mut self) {
+            if self.updater.is_none() {
+                self.updater = Updater::start(self);
+            }
+        }
+
+        /// Syncs Settings' "Check when Glint starts" toggle into the running `rune-update` service.
+        pub fn set_auto_update(&mut self, enabled: bool) {
+            self.settings.auto_update = enabled;
+            if let Some(u) = self.updater.as_mut() {
+                u.service.set_auto_check_enabled(enabled);
+            }
+            self.mark_settings_dirty();
+        }
+
+        /// Reports window focus changes to `rune-update` so scheduled checks catch up cleanly.
+        pub fn on_update_focus(&mut self, focused: bool) {
+            if let Some(u) = self.updater.as_mut() {
+                u.service.set_app_focused(focused);
+            }
+        }
+
+        /// Hands off any already-staged update for silent install-on-quit when Glint exits.
+        pub fn quitting_updater(&mut self) {
+            if let Some(u) = self.updater.as_mut() {
+                u.service.quitting();
+                u.service.finish_quit();
+            }
+        }
+
+        /// Polls `rune-update`'s worker messages and mirrors its state into `self.update`.
+        pub fn poll_updater(&mut self, tx: &mut Tx) -> bool {
+            let Some(u) = self.updater.as_mut() else {
+                return false;
             };
-        });
-    }
+            let state_changed = u.service.poll();
+            let prog_rev = u.service.progress_revision();
+            let prog_changed = prog_rev != u.last_progress_rev;
+            u.last_progress_rev = prog_rev;
 
-    /// Downloads the new version, checks it, puts it in place and quits for the new copy to take over.
-    pub fn install_update(&mut self) {
-        let Ui::Available(release) = self.update.clone() else { return };
-        let method = self.update_method;
-        let (Some(asset), true, Some(app)) = (release.asset.clone(), method.can_install(), self.app.clone()) else { return };
-        self.update = Ui::Downloading { release: release.clone(), done: 0, total: asset.size };
-        let progress_app = app.clone();
-        self.job(
-            async move {
-                let dest = glint_update::download_path(method, &asset)?;
-                let mut last = Instant::now() - Duration::from_secs(1);
-                let release_for_progress = release.clone();
-                glint_update::download(&asset, &dest, move |done, total| {
-                    // The UI needs no more than a few updates a second.
-                    if last.elapsed() >= Duration::from_millis(150) {
-                        last = Instant::now();
-                        let release = release_for_progress.clone();
-                        progress_app.update(move |s, _| {
-                            if matches!(s.update, Ui::Downloading { .. }) {
-                                s.update = Ui::Downloading { release, done, total };
-                            }
-                        });
+            if let Some(attempt) = u.service.pending_quit_consent() {
+                u.service.approve_quit(attempt);
+            }
+            if u.service.take_handoff_quit() {
+                self.update = Ui::Installing;
+                tx.quit();
+                return true;
+            }
+            if let Some(err) = u.service.take_apply_error() {
+                crate::diag_log::event("update", &format!("apply failed: {err}"));
+            }
+
+            let manual = u.manual_ticket.is_some();
+            if let Some(ticket) = u.manual_ticket
+                && let Some(answer) = u.service.take_answer(ticket)
+            {
+                u.manual_ticket = None;
+                match answer {
+                    Answer::Checked(View::Error(e)) => {
+                        crate::diag_log::event("update", &format!("check failed: {e}"));
+                        self.update = Ui::Failed(classify_error(&e));
+                        return true;
                     }
-                })
-                .await?;
-                tokio::task::spawn_blocking(move || glint_update::install(method, &dest)).await.map_err(|e| glint_update::Error::Io(std::io::Error::other(e)))??;
-                Ok::<(), glint_update::Error>(())
-            },
-            move |s, _, res| match res {
-                Ok(()) => {
-                    s.update = Ui::Installing;
-                    app.quit();
+                    Answer::Installed(Err(e)) => {
+                        crate::diag_log::event("update", &format!("install failed: {e}"));
+                        self.update = Ui::Failed(classify_error(&e));
+                        return true;
+                    }
+                    _ => {}
                 }
-                Err(e) => s.update = Ui::Failed(failure(&e)),
-            },
-        );
+            }
+
+            if !state_changed && !prog_changed {
+                return false;
+            }
+
+            let snap = u.service.snapshot().clone();
+            let next_ui = match &snap.state {
+                View::Starting | View::Disabled | View::Idle => Ui::Idle,
+                View::Checking => Ui::Checking,
+                View::UpToDate => Ui::Latest,
+                View::Downloading(ver) => {
+                    let release = release_for(&u.service, ver);
+                    let (done, total, verifying) = match snap.progress {
+                        Some(p) => (p.downloaded, p.total, !matches!(p.step, StageStep::Downloading { .. })),
+                        None => (0, 0, false),
+                    };
+                    Ui::Downloading { release, done, total, verifying }
+                }
+                View::Ready(ver) | View::Installed(ver) => Ui::Ready(release_for(&u.service, ver)),
+                View::DownloadRequired(ver) => Ui::Available(release_for(&u.service, ver)),
+                View::Installing(_) => Ui::Installing,
+                View::Error(e) => {
+                    crate::diag_log::event("update", &format!("error: {e}"));
+                    if manual { Ui::Failed(classify_error(e)) } else { Ui::Idle }
+                }
+            };
+
+            let mut toast_msg = None;
+            if let Ui::Ready(ref info) = next_ui {
+                if u.toasted_version.as_deref() != Some(info.version.as_str()) {
+                    u.toasted_version = Some(info.version.clone());
+                    crate::diag_log::event("update", &format!("ready version={}", info.version));
+                    if !manual && !u.saw_ready_once {
+                        toast_msg = Some(S::UpdateReadyToast);
+                    }
+                }
+                u.saw_ready_once = true;
+            } else if let Ui::Available(ref info) = next_ui
+                && u.toasted_version.as_deref() != Some(info.version.as_str())
+            {
+                u.toasted_version = Some(info.version.clone());
+                crate::diag_log::event("update", &format!("available version={}", info.version));
+                if !manual {
+                    toast_msg = Some(S::UpdateToast);
+                }
+            }
+
+            let changed = self.update != next_ui;
+            self.update = next_ui;
+            if let Some(msg) = toast_msg {
+                let text = self.tr(msg);
+                self.toast(text);
+            }
+            changed
+        }
+
+        /// Triggers an immediate update check (manual button in Settings or tray menu).
+        pub fn check_updates(&mut self, by_hand: bool) {
+            if self.update.busy() {
+                return;
+            }
+            if self.updater.is_none() {
+                self.updater = Updater::start(self);
+            }
+            let Some(u) = self.updater.as_mut() else {
+                return;
+            };
+            let ticket = u.service.check();
+            if by_hand {
+                u.manual_ticket = Some(ticket);
+            }
+            self.update = Ui::Checking;
+        }
+
+        /// Applies the staged update immediately and restarts into the new build.
+        pub fn install_update(&mut self) {
+            let Some(u) = self.updater.as_mut() else {
+                return;
+            };
+            let ticket = u.service.install();
+            u.manual_ticket = Some(ticket);
+            self.update = Ui::Installing;
+        }
     }
 }
 
-/// How this copy was installed, for the Settings page and the update job.
+#[cfg(not(target_os = "android"))]
+pub use desktop::Updater;
+
+#[cfg(target_os = "android")]
+mod mobile {
+    use std::time::{Duration, Instant};
+
+    use glint_update::{Asset, Method, Release, ReleaseInfo};
+    use rune::Tx;
+
+    use super::Ui;
+    use crate::app::State;
+    use crate::i18n::S;
+
+    pub struct Updater {
+        pending_asset: Option<Asset>,
+    }
+
+    fn failure(e: &glint_update::Error) -> S {
+        match e {
+            glint_update::Error::Network(_) => S::Offline,
+            _ => S::UpdateFailed,
+        }
+    }
+
+    fn to_info(r: &Release) -> ReleaseInfo {
+        ReleaseInfo { version: r.version.clone(), page_url: r.page_url.clone(), notes: r.notes.clone() }
+    }
+
+    impl State {
+        pub fn auto_check_updates(&mut self) {
+            if !glint_update::is_allowed(self.headless) || !self.settings.auto_update {
+                return;
+            }
+            self.check_updates(false);
+        }
+
+        pub fn set_auto_update(&mut self, enabled: bool) {
+            self.settings.auto_update = enabled;
+            self.mark_settings_dirty();
+        }
+
+        pub fn on_update_focus(&mut self, _focused: bool) {}
+
+        pub fn quitting_updater(&mut self) {}
+
+        pub fn poll_updater(&mut self, _tx: &mut Tx) -> bool {
+            false
+        }
+
+        pub fn check_updates(&mut self, by_hand: bool) {
+            if self.update.busy() || self.app.is_none() {
+                return;
+            }
+            self.update = Ui::Checking;
+            let method = self.update_method;
+            self.job(async move { glint_update::check(env!("CARGO_PKG_VERSION"), method).await }, move |s, _, res| {
+                s.update = match res {
+                    Ok(Some(release)) => {
+                        crate::diag_log::event("update", &format!("available version={}", release.version));
+                        let info = to_info(&release);
+                        s.updater = Some(Updater { pending_asset: release.asset });
+                        if !by_hand {
+                            let text = s.tr(S::UpdateToast);
+                            s.toast(text);
+                        }
+                        Ui::Available(info)
+                    }
+                    Ok(None) => Ui::Latest,
+                    Err(e) if by_hand => {
+                        crate::diag_log::event("update", &format!("check failed: {e}"));
+                        Ui::Failed(failure(&e))
+                    }
+                    Err(_) => Ui::Idle,
+                };
+            });
+        }
+
+        pub fn install_update(&mut self) {
+            let Ui::Available(info) = self.update.clone() else { return };
+            let asset = self.updater.as_ref().and_then(|u| u.pending_asset.clone());
+            let (Some(asset), Some(app)) = (asset, self.app.clone()) else { return };
+            self.update = Ui::Downloading { release: info.clone(), done: 0, total: asset.size, verifying: false };
+            let progress_app = app.clone();
+            self.job(
+                async move {
+                    let dest = glint_update::download_path(Method::AndroidApk, &asset)?;
+                    let mut last = Instant::now() - Duration::from_secs(1);
+                    let info_for_progress = info.clone();
+                    glint_update::download(&asset, &dest, move |done, total| {
+                        if last.elapsed() >= Duration::from_millis(150) {
+                            last = Instant::now();
+                            let release = info_for_progress.clone();
+                            progress_app.update(move |s, _| {
+                                if matches!(s.update, Ui::Downloading { .. }) {
+                                    s.update = Ui::Downloading { release, done, total, verifying: false };
+                                }
+                            });
+                        }
+                    })
+                    .await?;
+                    Ok::<(std::path::PathBuf, ReleaseInfo), glint_update::Error>((dest, info))
+                },
+                move |s, tx, res| match res {
+                    Ok((path, rel)) => {
+                        if tx.open_path(&path).is_err() {
+                            let _ = tx.open_url(&rel.page_url);
+                        }
+                        s.update = Ui::Available(rel);
+                    }
+                    Err(e) => s.update = Ui::Failed(failure(&e)),
+                },
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use mobile::Updater;
+
+/// How this copy was installed, for the Settings page and diagnostics.
 pub fn method() -> Method {
     Method::detect()
 }

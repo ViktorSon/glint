@@ -233,62 +233,18 @@ pub fn field_icon_btn(key: impl Into<String>, ic: &'static Icon, name: &str) -> 
         .child(icon(ic, glyph).color(th::text()))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Weight {
-    Solid,
-    Soft,
-}
-
-fn surface_pill(base: El, weight: Weight, w: f32, h: f32) -> El {
+fn surface_pill(base: El, w: f32, h: f32) -> El {
     let radius = ctl_radius(h);
     let b = base.w(w).h(h).radius(radius).continuous_corners().cursor(Cursor::Pointer).hov_group();
-    match weight {
-        Weight::Solid => {
-            let plate = el()
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .radius(radius)
-                .continuous_corners()
-                .fill(th::solid());
-            let lift = el().absolute(0.0, 0.0).w_full().h_full().radius(radius).continuous_corners().fill(th::on_solid().alpha(0.08)).gop(0.0, 1.0);
-            b.child(plate).child(lift).glow_press_solid(radius)
-        }
-        Weight::Soft => {
-            let plate = el()
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .radius(radius)
-                .continuous_corners()
-                .fill(th::glass_fill());
-            let lift = el().absolute(0.0, 0.0).w_full().h_full().radius(radius).continuous_corners().fill(th::glass_hover()).gop(0.0, 1.0);
-            b.child(plate).child(lift).glow_press(radius)
-        }
-    }
-}
-
-fn ink_on(weight: Weight) -> Color {
-    match weight {
-        Weight::Solid => th::on_solid(),
-        Weight::Soft => th::text(),
-    }
-}
-
-pub fn button(key: impl Into<String>, weight: Weight, name: &str, ic: Option<&'static Icon>) -> El {
-    let key: String = key.into();
-    let mobile = super::is_mobile();
-    let h = btn_h();
-    let style = btn_style();
-    let glyph = if mobile { 17.5 } else { 15.0 };
-    let (pl, pr) = if mobile { (16.0, 20.0) } else { (12.0, 16.0) };
-    let ink = ink_on(weight);
-    let mut r = surface_pill(row().key(key).role("button").label(name).gap(8.0).center(), weight, button_width(name, ic.is_some()), h);
-    r = if ic.is_some() { r.pl(pl).pr(pr) } else { r.px(pr) };
-    if let Some(i) = ic {
-        r = r.child(icon(i, glyph).color(ink).ml(1.0));
-    }
-    r.child(text(name.to_owned()).font(style).color(ink))
+    let plate = el()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .radius(radius)
+        .continuous_corners()
+        .fill(th::glass_fill());
+    let lift = el().absolute(0.0, 0.0).w_full().h_full().radius(radius).continuous_corners().fill(th::glass_hover()).gop(0.0, 1.0);
+    b.child(plate).child(lift).glow_press(radius)
 }
 
 pub fn button_width(name: &str, glyph: bool) -> f32 {
@@ -312,10 +268,6 @@ pub fn text_bone(key: impl Into<String>, line: f32, ink: f32, w: f32) -> El {
 pub fn button_bone(key: impl Into<String>, w: f32) -> El {
     let key: String = key.into();
     el().key(key).w(w).h(BTN_H).radius(ctl_radius(BTN_H)).fill(bone_fill())
-}
-
-pub fn btn_primary(key: impl Into<String>, name: &str, ic: Option<&'static Icon>) -> El {
-    button(key, Weight::Solid, name, ic)
 }
 
 fn modal_pill(key: impl Into<String>, name: &str, bg: Color, hov: Color, press: Color, ink: Color, ic: Option<&'static Icon>) -> El {
@@ -367,14 +319,6 @@ pub fn btn_modal_danger(key: impl Into<String>, name: &str, ic: Option<&'static 
     modal_pill(key, name, bg, hov, press, th::rgb(0xffffff), ic)
 }
 
-/// A square soft button with only an icon, as tall as the other buttons.
-pub fn btn_soft_icon(key: impl Into<String>, ic: &'static Icon, name: &str) -> El {
-    let key: String = key.into();
-    let h = btn_h();
-    let glyph = if super::is_mobile() { 19.0 } else { 16.0 };
-    surface_pill(row().key(key).role("button").label(name).help(name).center(), Weight::Soft, h, h).child(icon(ic, glyph).color(th::text()))
-}
-
 pub fn btn_small(key: impl Into<String>, name: &str, ic: Option<&'static Icon>) -> El {
     let key: String = key.into();
     let h = crate::ui::ds::btn_sm_h();
@@ -382,7 +326,7 @@ pub fn btn_small(key: impl Into<String>, name: &str, ic: Option<&'static Icon>) 
     let pad = if crate::ui::ds::is_touch() { 14.0 } else { 12.0 };
     let tw = super::measure_w(name, st).ceil();
     let w = if ic.is_some() { (pad - 2.0) + 15.0 + 7.0 + tw + pad } else { pad + tw + pad };
-    let mut r = surface_pill(row().key(key).role("button").label(name).gap(7.0).center(), Weight::Soft, w + 2.0, h);
+    let mut r = surface_pill(row().key(key).role("button").label(name).gap(7.0).center(), w + 2.0, h);
     r = if ic.is_some() { r.pl(pad - 2.0).pr(pad) } else { r.px(pad) };
     if let Some(i) = ic {
         r = r.child(icon(i, 15.0).color(th::text()));
@@ -412,7 +356,7 @@ pub fn btn_select(key: impl Into<String>, current: &str, w: f32, open: bool) -> 
     let key: String = key.into();
     let h = crate::ui::ds::btn_sm_h();
     let st = crate::ui::ds::btn_sm_text();
-    surface_pill(row().key(key).role("button").label(current).pl(12.0).pr(9.0).gap(8.0).items_center(), Weight::Soft, w, h)
+    surface_pill(row().key(key).role("button").label(current).pl(12.0).pr(9.0).gap(8.0).items_center(), w, h)
         .child(text(current.to_owned()).font(st).color(th::text()).truncate().grow(1.0).min_w(0.0))
         .child(super::chevron(15.0, open, th::text3()).gcol(th::text2()).motion(th::FLIGHT))
 }
@@ -466,7 +410,6 @@ pub fn sort_button(key: &str, s: &State, now: Option<&str>, open: bool) -> El {
             .checked(open)
             .gap(SORT_GAP)
             .center(),
-        Weight::Soft,
         sort_button_w(now),
         h,
     )

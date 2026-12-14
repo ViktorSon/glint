@@ -4,8 +4,10 @@
 //! and the toasts. The Now Playing page covers the rail and the bar with its own player; while it
 //! comes or goes it is drawn over them, on its own spring (`State::np`).
 
+use std::f32::consts::FRAC_PI_2;
+
 use crate::fx::Slot as _;
-use rune::{Cursor, Cx, El, Transition, el, icon, row};
+use rune::{Cursor, Cx, El, Shape, Transition, canvas, el, icon, row};
 
 use super::icons;
 use super::kit::{self, BAR_GAP, BAR_H, GlowPress as _, Hover as _, RAIL_W, TITLE_H, label};
@@ -121,12 +123,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 );
                 Transition::asymmetric(enter, exit).springs(springs)
             };
-            let stage_h = if desktop_chrome { (h - TITLE_H).max(200.0) } else { h };
+            let stage_h = h;
             let page = pages::page(s, w, stage_h).transition(page_tr).motion(rune::Spring::NONE);
             let stage = if desktop_chrome {
-                let corners = [kit::STAGE_R, 0.0, 0.0, 0.0];
+                let corners = [0.0, 0.0, 0.0, kit::STAGE_R];
                 el().key("page-stage")
-                    .pin(Some(kit::rail_w()), Some(TITLE_H), Some(0.0), Some(0.0))
+                    .pin(Some(kit::rail_w()), Some(0.0), Some(0.0), Some(0.0))
                     .fill(th::bg())
                     .corners(corners)
                     .continuous_corners()
@@ -212,10 +214,23 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         app = app.child(kit::snapshot()).child(login::page(s));
     }
     kit::set_under(false);
+    if desktop_chrome && !np_open {
+        let nav_vis = (1.0 - (np_t / 0.48).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        let nav_vis = nav_vis * nav_vis * (3.0 - 2.0 * nav_vis);
+        if nav_vis > 0.01 {
+            let mut fillet = concave_fillet_tl("ear-fillet-bl", kit::STAGE_R, true, th::chrome_bg())
+                .absolute(RAIL_W - 1.0, TITLE_H - 1.0)
+                .offset(0.0, -(1.0 - nav_vis) * 6.0);
+            if nav_vis < 0.999 {
+                fillet = fillet.opacity(nav_vis);
+            }
+            app = app.child(fillet);
+        }
+    }
     app = app.child(if mobile {
         mobile_topbar(s, logged_in, np_open, np_t)
     } else {
-        titlebar(s, ins.leading, ins.trailing, logged_in, np_open, np_t)
+        titlebar(s, w, ins.leading, ins.trailing, logged_in, np_open, np_t)
     });
     if logged_in && (np_open || np_moving) {
         let smooth = |x: f32| {
@@ -392,9 +407,40 @@ fn header_context(s: &State) -> El {
     trail
 }
 
-/// The top band of the desktop L-frame: back/forward navigation and contextual page place on the
-/// left, optional status actions and native window controls on the right, and drag area between.
-fn titlebar(s: &State, lead: f32, trail: f32, logged_in: bool, np: bool, np_t: f32) -> El {
+/// Draws a smooth concave inverse-quarter-circle corner fillet matching `STAGE_R` in `fill`.
+/// Uses a 1 pt overlap on the left (and optionally top) edge so fractional DPI scaling never
+/// reveals a hairline seam against the adjacent solid chrome surface.
+fn concave_fillet_tl(key: &'static str, r: f32, top_overlap: bool, fill: rune::Color) -> El {
+    let top_pad = if top_overlap { 1.0 } else { 0.0 };
+    let w = r + 1.0;
+    let h = r + top_pad;
+    let steps = 20usize;
+    let mut pts = Vec::with_capacity(steps + 5);
+    pts.push([0.0, 0.0]);
+    pts.push([w, 0.0]);
+    if top_overlap {
+        pts.push([w, top_pad]);
+    }
+    let cx = w;
+    let cy = h;
+    for i in 0..=steps {
+        let a = -FRAC_PI_2 - FRAC_PI_2 * (i as f32 / steps as f32);
+        pts.push([cx + r * a.cos(), cy + r * a.sin()]);
+    }
+    pts.push([0.0, h]);
+    canvas(Shape::new().fill(pts, fill).view_box(w, h))
+        .key(key)
+        .w(w)
+        .h(h)
+        .transition(Transition::none())
+        .motion(rune::Spring::NONE)
+}
+
+/// Top desktop chrome: an adaptive black ear on the top-left housing back/forward buttons and the
+/// current page place with smooth concave fillets into the rail and top edge, transparent window
+/// drag space across the right so the page rises to y = 0 behind the window controls, and optional
+/// status pills on the right.
+fn titlebar(s: &State, w: f32, lead: f32, trail: f32, logged_in: bool, np: bool, np_t: f32) -> El {
     let left = if logged_in && !np { RAIL_W } else { 0.0 };
     let pl = if left > 0.0 {
         ((lead - left).max(0.0) + 12.0).max(12.0)
@@ -405,7 +451,6 @@ fn titlebar(s: &State, lead: f32, trail: f32, logged_in: bool, np: bool, np_t: f
         .key("titlebar")
         .pin(Some(left), Some(0.0), Some(0.0), None)
         .h(TITLE_H)
-        .pl(pl)
         .pr(14.0 + trail)
         .items_center()
         .window_drag()
@@ -436,45 +481,64 @@ fn titlebar(s: &State, lead: f32, trail: f32, logged_in: bool, np: bool, np_t: f
         if s.can_forward() {
             fwd = fwd.on_press(|s: &mut State| s.go_forward());
         }
-        let mut left_group = row()
+        let ear_max_w = (w - RAIL_W - trail - 220.0).max(200.0);
+        let ear_body = row()
             .key("titlebar-nav")
-            .min_w(0.0)
+            .h(TITLE_H)
+            .max_w(ear_max_w)
+            .pl(pl)
+            .pr(20.0)
             .items_center()
             .gap(4.0)
-            .offset(0.0, -(1.0 - nav_vis) * 6.0)
+            .fill(th::chrome_bg())
+            .corners([0.0, 0.0, kit::STAGE_R, 0.0])
+            .continuous_corners()
+            .window_drag()
             .child(back.build(&k).key("back").no_window_drag())
             .child(fwd.build(&k).key("forward").no_window_drag())
             .child(el().w(8.0))
             .child(header_context(s));
+        let ear_fillet = concave_fillet_tl("ear-fillet-r", kit::STAGE_R, false, th::chrome_bg()).ml(-1.0);
+        let mut ear_wrap = row()
+            .key("titlebar-ear")
+            .h(TITLE_H)
+            .items_start()
+            .offset(0.0, -(1.0 - nav_vis) * 6.0)
+            .child(ear_body)
+            .child(ear_fillet);
         if nav_vis < 0.999 {
-            left_group = left_group.opacity(nav_vis);
+            ear_wrap = ear_wrap.opacity(nav_vis);
         }
-        r = r.child(left_group);
+        r = r.child(ear_wrap);
     }
     if logged_in && (!s.network.online || dock::update_pill(s).is_some()) {
         r = r.child(el().grow(1.0));
         if !s.network.online {
+            let mut pill = row()
+                .key("offline-pill")
+                .role("button")
+                .label(S::OfflineShort.get(s.lang))
+                .h(28.0)
+                .px(10.0)
+                .mr(8.0)
+                .gap(6.0)
+                .radius(14.0)
+                .center()
+                .cursor(Cursor::Pointer)
+                .no_window_drag()
+                .hov(th::chip_hover())
+                .glow_press(14.0)
+                .on_press(|s: &mut State| {
+                    s.go(Page::Library);
+                    s.load_library_tab(LibTab::Downloads);
+                });
+            if fx::glass_enabled() {
+                pill = pill.child(kit::glass(fx::Glass::Chip, 14.0));
+            } else {
+                pill = pill.fill(th::chip_fill(1.0)).border(1.0, th::chip_border(1.0));
+            }
             r = r.child(
-                row()
-                    .key("offline-pill")
-                    .role("button")
-                    .label(S::OfflineShort.get(s.lang))
-                    .h(28.0)
-                    .px(10.0)
-                    .mr(8.0)
-                    .gap(6.0)
-                    .radius(14.0)
-                    .center()
-                    .cursor(Cursor::Pointer)
-                    .no_window_drag()
-                    .fill(th::rgba(0xff6b5e, 0.12))
-                    .hov(th::rgba(0xff6b5e, 0.20))
-                    .glow_press(14.0)
-                    .on_press(|s: &mut State| {
-                        s.go(Page::Library);
-                        s.load_library_tab(LibTab::Downloads);
-                    })
-                    .child(el().w(6.0).h(6.0).radius(3.0).fill(th::rgb(0xff6b5e)))
+                pill.child(super::shapes::ill_unplugged_inline(15.0, th::rgb(0xff6b5e)))
                     .child(label(S::OfflineShort.get(s.lang).to_owned(), th::SMALL, th::text())),
             );
         }
@@ -507,6 +571,7 @@ fn mobile_topbar(s: &State, logged_in: bool, np: bool, _np_t: f32) -> El {
         let is_liked = s.page == Page::Library && s.library.tab == LibTab::Tracks;
         let is_downloads_page = s.page == Page::Downloads;
         let is_artist_all = matches!(s.page, Page::Artist(_)) && s.detail.showing_all;
+        let is_detail = matches!(s.page, Page::Artist(_) | Page::Album(_) | Page::Playlist(_, _)) && !is_artist_all;
         let is_home = s.page == Page::Home;
 
         let top_title: Option<&str> = match s.page {
@@ -569,6 +634,15 @@ fn mobile_topbar(s: &State, logged_in: bool, np: bool, _np_t: f32) -> El {
                 let title_style = TextStyle::new(20.0, 740.0).family(th::SANS).tracking(-0.35).lh(26.0);
                 r = r.child(label(title.to_owned(), title_style, th::text()).truncate().min_w(0.0));
             }
+        } else if is_detail {
+            let back_btn = top_btn("detail-top-back", S::Back.get(lang), &icons::CHEVRON_LEFT).on_press(|s: &mut State| {
+                if s.can_back() {
+                    s.back();
+                } else {
+                    s.open_collection();
+                }
+            });
+            r = r.child(back_btn);
         } else if is_downloads_page || in_lib_sub {
             let back_btn = top_btn("sub-top-back", S::Back.get(lang), &icons::CHEVRON_LEFT).on_press(move |s: &mut State| {
                 if is_downloads_page {
@@ -611,7 +685,7 @@ fn mobile_topbar(s: &State, logged_in: bool, np: bool, _np_t: f32) -> El {
                         s.go(Page::Library);
                         s.load_library_tab(LibTab::Downloads);
                     })
-                    .child(el().w(6.0).h(6.0).radius(3.0).fill(th::rgb(0xff6b5e)))
+                    .child(super::shapes::ill_unplugged_inline(15.0, th::rgb(0xff6b5e)))
                     .child(label(S::OfflineShort.get(lang).to_owned(), th::SMALL, th::text())),
             );
         }

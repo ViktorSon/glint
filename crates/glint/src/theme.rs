@@ -266,8 +266,6 @@ pub const RELEASE: TextStyle = TextStyle::new(32.0, 700.0).family(SANS).tracking
 pub const RELEASE_S: TextStyle = TextStyle::new(25.0, 700.0).family(SANS).tracking(-0.5).lh(30.0);
 /// Who made it, under that name.
 pub const BYLINE_M: TextStyle = TextStyle::new(14.5, 450.0).family(SANS).lh(20.0);
-/// A page's title (Home's greeting, a root page).
-pub const TITLE: TextStyle = TextStyle::new(26.0, 600.0).family(SANS).tracking(-0.55).lh(32.0);
 /// A pane's or a dialog's title.
 pub const H1: TextStyle = TextStyle::new(17.5, 600.0).family(SANS).tracking(-0.2).lh(23.0);
 /// A section's name over its row of cards or list.

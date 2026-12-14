@@ -18,9 +18,9 @@ use crate::i18n::S;
 use crate::theme::{self as th, Pal};
 
 pub use controls::{
-    BTN_H, FIELD_R, MENU_ROW, bar_play_btn, bone_fill, btn_h, btn_modal_cancel, btn_modal_danger, btn_modal_primary, btn_primary, btn_select, btn_small, btn_small_disabled, btn_soft_icon, button_bone, button_width,
+    BTN_H, FIELD_R, MENU_ROW, bar_play_btn, bone_fill, btn_h, btn_modal_cancel, btn_modal_danger, btn_modal_primary, btn_select, btn_small, btn_small_disabled, button_bone, button_width,
     ctl_radius, field_icon_btn, field_surface, ibtn, ibtn_gop, menu_row, menu_row_h, menu_row_trailing, more_link, np_play_btn, np_play_btn_quiet, quiet_btn, quiet_off, quiet_toggle, search_clear,
-    search_field, skip_btn, sort_button, sort_button_sm, swap_glyph, tab_body, tab_pill_w, tab_pill_with_w, tab_strip, text_bone,
+    search_field, skip_btn, sort_button, sort_button_sm, swap_glyph, tab_body, tab_pill_w, tab_pill_with_w, tab_strip, tab_track, text_bone,
 };
 pub use marquee::{marquee, marquee_hover, marquee_on};
 pub use media::{
@@ -138,7 +138,7 @@ pub fn page_pad() -> f32 {
 }
 
 pub fn top_room() -> f32 {
-    if is_mobile() { safe_top() + MOBILE_TOP_H + 2.0 } else { 22.0 }
+    if is_mobile() { safe_top() + MOBILE_TOP_H + 2.0 } else { TITLE_H + 16.0 }
 }
 
 pub fn set_ripples(now: f64, ripples: &[crate::app::ClickRipple]) {

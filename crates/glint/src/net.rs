@@ -156,13 +156,9 @@ pub struct StreamAudio {
     pub clean: bool,
 }
 
-fn temp_stream_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("glint-stream")
-}
-
 /// Removes stale temporary audio stream files left by a previous session.
-pub fn sweep_temp_streams() {
-    let dir = temp_stream_dir();
+pub fn sweep_temp_streams(dir: Option<std::path::PathBuf>) {
+    let dir = dir.unwrap_or_else(|| std::env::temp_dir().join("glint-stream"));
     let Ok(entries) = std::fs::read_dir(&dir) else { return };
     for entry in entries.flatten() {
         let _ = std::fs::remove_file(entry.path());
@@ -696,6 +692,33 @@ impl Backend {
             #[cfg(feature = "tooling")]
             Backend::Fixture(_) => Ok(()),
             Backend::Live(c) => c.undislike_artist(uid, id).await,
+            Backend::None => Err(no_session()),
+        }
+    }
+
+    pub async fn tracks(&self, ids: &[String]) -> Result<Vec<Track>> {
+        match self {
+            #[cfg(feature = "tooling")]
+            Backend::Fixture(_) => Ok(Vec::new()),
+            Backend::Live(c) => c.tracks(ids).await,
+            Backend::None => Err(no_session()),
+        }
+    }
+
+    pub async fn ynison_playing(&self, device_id: &str) -> Result<Option<ym_api::YnisonState>> {
+        match self {
+            #[cfg(feature = "tooling")]
+            Backend::Fixture(_) => Ok(None),
+            Backend::Live(c) => c.ynison_playing(device_id).await,
+            Backend::None => Err(no_session()),
+        }
+    }
+
+    pub async fn ynison_publish(&self, device_id: &str, now: ym_api::YnisonNow, timeout: std::time::Duration) -> Result<u64> {
+        match self {
+            #[cfg(feature = "tooling")]
+            Backend::Fixture(_) => Ok(0),
+            Backend::Live(c) => c.ynison_publish(device_id, now, timeout).await,
             Backend::None => Err(no_session()),
         }
     }

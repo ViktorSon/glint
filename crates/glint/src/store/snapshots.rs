@@ -27,6 +27,8 @@ pub struct PlaybackSnapshot {
     pub pos_ms: u64,
     /// The My Wave preset it came from, so the wave goes on where it left off.
     pub wave: Option<String>,
+    /// Unix millisecond timestamp when this local snapshot was captured.
+    pub saved_at_ms: u64,
 }
 
 #[derive(Default, Serialize, Deserialize)]

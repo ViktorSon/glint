@@ -261,6 +261,7 @@ impl State {
         }
         self.player.playing = !self.player.playing;
         self.playback_dirty = true;
+        self.mark_ynison_dirty();
         if self.player.playing && self.player.resume_ms.is_some() && !self.player.loading {
             self.load_current();
             return;
@@ -388,6 +389,7 @@ impl State {
         }
         self.player.pos_ms = ms;
         self.playback_dirty = true;
+        self.mark_ynison_dirty();
         if self.player.resume_ms.is_some() {
             self.player.resume_ms = Some(ms);
         } else if let Some(e) = &self.player.engine {
@@ -446,6 +448,7 @@ impl State {
     pub fn cycle_repeat(&mut self) {
         self.player.repeat = self.player.repeat.next();
         self.mark_settings_dirty();
+        self.mark_ynison_dirty();
         self.invalidate_next();
     }
 
@@ -458,6 +461,7 @@ impl State {
         self.player.queue_cleared = false;
         self.player.queue.insert(at, track.clone());
         self.player.original.push(track);
+        self.mark_ynison_dirty();
         let text = self.tr(S::PlayNextToast);
         self.toast(text);
         self.invalidate_next();
@@ -476,6 +480,7 @@ impl State {
         self.player.queue_cleared = false;
         self.player.queue.splice(at..at, tracks.iter().cloned());
         self.player.original.extend(tracks);
+        self.mark_ynison_dirty();
         let text = self.tr(if next { S::PlayNextToast } else { S::QueuedToast });
         self.toast(text);
         if next {
@@ -493,6 +498,7 @@ impl State {
         self.player.queue_cleared = false;
         self.player.queue.push(track.clone());
         self.player.original.push(track);
+        self.mark_ynison_dirty();
         let text = self.tr(S::QueuedToast);
         self.toast(text);
         self.prefetch_next();
@@ -505,6 +511,7 @@ impl State {
         }
         let gone = self.player.queue.remove(i);
         self.player.original.retain(|t| t.id != gone.id);
+        self.mark_ynison_dirty();
         self.invalidate_next();
     }
 
@@ -518,6 +525,7 @@ impl State {
         self.player.queue_cleared = true;
         let kept: std::collections::HashSet<&str> = self.player.queue.iter().map(|t| t.id.as_str()).collect();
         self.player.original.retain(|t| kept.contains(t.id.as_str()));
+        self.mark_ynison_dirty();
         self.invalidate_next();
         let text = self.tr(S::QueueCleared);
         self.toast(text);

@@ -588,6 +588,13 @@ impl State {
         if (self.playback_dirty && since > 1.0) || (self.player.playing && since > 15.0) {
             self.save_playback_async();
         }
+        let ynison_since = self.now - self.ynison_published_at;
+        if !self.ynison_in_flight
+            && ((self.ynison_dirty && ynison_since >= 1.5)
+                || (self.player.playing && !self.player.loading && ynison_since >= 20.0))
+        {
+            self.publish_ynison_async();
+        }
         let pipes_gen = crate::fx::pipes_settled_gen();
         if pipes_gen != self.pipes_gen_seen {
             self.pipes_gen_seen = pipes_gen;

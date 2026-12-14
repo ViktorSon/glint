@@ -181,6 +181,26 @@ impl Store {
         }
     }
 
+    /// Stable per-installation device identifier for Ynison cross-device playback sync.
+    pub fn ynison_device_id(&self) -> String {
+        if let Some(path) = self.read_file("ynison-device")
+            && let Ok(id) = std::fs::read_to_string(&path)
+        {
+            let trimmed = id.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0u128, |d| d.as_nanos());
+        let id = format!("{:032x}", nanos ^ (u128::from(std::process::id()) << 64));
+        if let Some(path) = self.write_file("ynison-device") {
+            io::write_atomic(&path, id.as_bytes());
+        }
+        id
+    }
+
     fn use_system_credentials(&self) -> bool {
         !self.portable && self.config.is_some()
     }

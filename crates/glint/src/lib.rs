@@ -95,7 +95,11 @@ pub fn start() {
     rune::set_gpu_memory_policy(rune::GpuMemoryPolicy::Manual { block_size: (4 << 20)..(4 << 20) });
     rune::prewarm_gpu();
     if !headless {
-        net::sweep_temp_streams();
+        let stream_dir = store.cache_root().map(|r| r.join("stream"));
+        if let Some(dir) = &stream_dir {
+            ym_audio::set_stream_dir(dir.clone());
+        }
+        net::sweep_temp_streams(stream_dir);
         diag_log::init(store.logs_dir(), settings.logging);
     }
     let initial_size = if cfg!(target_os = "android") { (390.0, 844.0) } else { (1320.0, 820.0) };
@@ -202,6 +206,9 @@ pub fn start() {
                 s.settings.mini_pos = Some(p.position);
             }
             s.save_settings_now();
+            if s.ynison_dirty || s.player.playing {
+                s.publish_ynison_async();
+            }
             desktop::place::save(&s.store);
             if let Some(app) = &s.app {
                 s.remax = desktop::place::hold(app);
@@ -227,6 +234,7 @@ pub fn start() {
                 s.settings.mini_pos = Some(p.position);
             }
             s.save_settings_now();
+            s.publish_ynison_blocking();
             desktop::place::save(&s.store);
             s.quitting_updater();
             s.shutdown_desktop();
@@ -558,6 +566,9 @@ fn on_focus(s: &mut State, focused: bool, tx: &mut Tx) {
     fx::disarm_tick();
     s.fx_next = 0.0;
     s.sync_lives();
+    if s.session == app::Session::Live && !s.player.playing && !s.player.loading && s.now - s.ynison_pulled_at >= 15.0 {
+        s.pull_ynison(false);
+    }
     tx.wake_after(Duration::from_millis(16));
 }
 

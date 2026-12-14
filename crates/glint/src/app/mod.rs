@@ -258,6 +258,14 @@ pub struct State {
     pub settings_dirty_at: Option<f64>,
     pub playback_dirty: bool,
     pub playback_saved_at: f64,
+    pub ynison_device_id: String,
+    pub ynison_dirty: bool,
+    pub ynison_published_at: f64,
+    pub ynison_in_flight: bool,
+    pub ynison_pull_in_flight: bool,
+    pub ynison_pulled_at: f64,
+    pub ynison_seen_ms: u64,
+    pub ynison_local_touched: bool,
     pub scroll_lyrics: bool,
     pub scrubbing: bool,
     pub vol_dragging: bool,
@@ -306,6 +314,7 @@ impl State {
         const COVER_DISK_MAX: u64 = 128 << 20;
         let cache = (!headless).then(|| store.cache_dir()).flatten().and_then(|d| DiskCache::open(d, COVER_DISK_MAX).ok()).map(Arc::new);
         let download_store = (!headless).then(|| store.downloads_dir()).flatten().and_then(|d| DownloadStore::open(d).ok()).map(Arc::new);
+        let ynison_device_id = if headless { "headless".to_owned() } else { store.ynison_device_id() };
         State {
             app,
             art: ArtCache::new(),
@@ -425,6 +434,7 @@ impl State {
                 stream_data: None,
                 next_stream_data: None,
                 buffered_frac: 0.0,
+                fail_streak: 0,
             },
             lyrics: LyricsUi::default(),
             np_open: false,
@@ -527,6 +537,14 @@ impl State {
             settings_dirty_at: None,
             playback_dirty: false,
             playback_saved_at: 0.0,
+            ynison_device_id,
+            ynison_dirty: false,
+            ynison_published_at: -100.0,
+            ynison_in_flight: false,
+            ynison_pull_in_flight: false,
+            ynison_pulled_at: -100.0,
+            ynison_seen_ms: 0,
+            ynison_local_touched: false,
             scroll_lyrics: false,
             scrubbing: false,
             vol_dragging: false,

@@ -41,6 +41,7 @@ impl State {
                     s.fetch_avatar();
                     s.login.token = TextEdit::new("");
                     s.reload_content();
+                    s.pull_ynison(true);
                     s.mark_settings_dirty();
                 }
                 Err(ym_api::Error::Unauthorized) => {
@@ -109,6 +110,7 @@ impl State {
         if self.settings.fkcensor {
             self.refresh_fkcensor(fkcensor_client);
         }
+        self.pull_ynison(true);
         let b = self.backend.clone();
         self.job(async move { b.account().await }, move |s, _, res| match res {
             Ok(acc) => {
@@ -260,6 +262,11 @@ impl State {
         self.launch_play = false;
         self.track_max_quality.clear();
         self.max_quality_jobs.clear();
+        self.ynison_dirty = false;
+        self.ynison_in_flight = false;
+        self.ynison_pull_in_flight = false;
+        self.ynison_seen_ms = 0;
+        self.ynison_local_touched = false;
     }
 
     pub fn sign_out(&mut self) {

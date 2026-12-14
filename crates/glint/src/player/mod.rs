@@ -161,6 +161,7 @@ impl State {
         self.player.wave_fetching = false;
         self.player.queue_cleared = false;
         self.player.queue_empty_streak = 0;
+        self.player.fail_streak = 0;
         self.player.original = tracks.clone();
         self.player.source = source;
         if self.player.shuffle {
@@ -178,6 +179,11 @@ impl State {
     }
 
     pub fn play_index(&mut self, index: usize) {
+        self.player.fail_streak = 0;
+        self.play_index_inner(index);
+    }
+
+    fn play_index_inner(&mut self, index: usize) {
         if index >= self.player.queue.len() {
             return;
         }
@@ -266,6 +272,7 @@ impl State {
 
     fn on_track_changed(&mut self, track: &Track) {
         self.playback_dirty = true;
+        self.mark_ynison_dirty();
         self.finish_listen();
         self.listen = Some(Listen::of(track));
         self.listening_history.retain(|old| old.id != track.id);
@@ -290,6 +297,7 @@ impl State {
         self.player.loading = false;
         match res {
             Ok(a) => {
+                self.player.fail_streak = 0;
                 self.player.current_audio = Some(a.quality);
                 self.player.buffered_frac = a.data.buffered_frac();
                 self.player.stream_data = Some(a.data.clone());
@@ -408,9 +416,14 @@ impl State {
     }
 
     fn skip_failed(&mut self) {
+        self.player.fail_streak = self.player.fail_streak.saturating_add(1);
+        if self.player.fail_streak >= 3 {
+            self.player.playing = false;
+            return;
+        }
         let cur = self.player.index.unwrap_or(0);
         if let Some(ni) = self.next_playable_index(cur, false) {
-            self.play_index(ni);
+            self.play_index_inner(ni);
         } else {
             self.player.playing = false;
         }

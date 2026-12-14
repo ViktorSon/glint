@@ -160,6 +160,10 @@ impl Client {
         self.inner.auth_header.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    pub(crate) fn auth_string(&self) -> Option<String> {
+        self.auth_header()?.to_str().ok().map(str::to_owned)
+    }
+
     /// A request to the music API: the only place the token is attached.
     pub(crate) fn api(&self, method: Method, path: &str) -> RequestBuilder {
         let lang = self.inner.lang.read().unwrap_or_else(PoisonError::into_inner).clone();

@@ -1,12 +1,19 @@
 //! Per-frame playback sync, session snapshot/restore, simulated spectrum and play reporting.
 
-use ym_api::Track;
+use std::collections::HashMap;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use ym_api::{Track, YnisonNow, YnisonState, YnisonTrack};
 use ym_audio::Event;
 
 use super::write_time;
-use crate::app::{FromName, Load, PlayingFrom, Source, State};
+use crate::app::{FromName, Load, Page, PlayingFrom, Session, Source, State};
 use crate::i18n::S;
-use crate::store::PlaybackSnapshot;
+use crate::store::{PlaybackSnapshot, Repeat};
+
+fn unix_millis() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
 
 /// The track playing now, as the play report will tell it: how long it really played and where it stopped.
 pub struct Listen {
@@ -22,7 +29,7 @@ impl Listen {
     pub(super) fn of(track: &Track) -> Listen {
         use std::sync::atomic::{AtomicU64, Ordering};
         static N: AtomicU64 = AtomicU64::new(0);
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         Listen {
             track_id: track.id.clone(),
             album_id: track.albums.first().map(|a| a.id.clone()),
@@ -148,7 +155,13 @@ impl State {
             Source::Wave { preset, .. } => Some(preset.clone()),
             Source::Manual => None,
         };
-        Some(PlaybackSnapshot { queue: queue[from..to].to_vec(), index: index - from, pos_ms: self.player.pos_ms, wave })
+        Some(PlaybackSnapshot {
+            queue: queue[from..to].to_vec(),
+            index: index - from,
+            pos_ms: self.player.pos_ms,
+            wave,
+            saved_at_ms: unix_millis(),
+        })
     }
 
     pub fn save_playback_now(&mut self) {
@@ -199,12 +212,237 @@ impl State {
         self.player.resume_ms = Some(pos);
         self.player.current_audio = None;
         self.player.next_audio = None;
+        self.ynison_seen_ms = self.ynison_seen_ms.max(snap.saved_at_ms);
         self.load_lyrics_for_current();
         self.probe_max_quality(&track);
         if let Some(key) = State::cover_key(track.cover_template()) {
             self.art.pixels(&key);
         }
         self.sync_lives();
+    }
+
+    /// Builds a Ynison snapshot of the current queue window and playback position.
+    pub fn ynison_now(&self) -> Option<YnisonNow> {
+        let idx = self.player.index?;
+        let cur = self.player.queue.get(idx)?;
+        if cur.id.is_empty() || cur.id.starts_with("local:") {
+            return None;
+        }
+        let win_start = idx.saturating_sub(20);
+        let win_end = (idx + 41).min(self.player.queue.len());
+        let mut tracks = Vec::with_capacity(win_end - win_start);
+        let mut mapped_idx = None;
+        for (i, t) in self.player.queue[win_start..win_end].iter().enumerate() {
+            if t.id.is_empty() || t.id.starts_with("local:") {
+                continue;
+            }
+            if win_start + i == idx {
+                mapped_idx = Some(tracks.len());
+            }
+            tracks.push(YnisonTrack {
+                id: t.id.clone(),
+                album_id: t.albums.first().map(|a| a.id.clone()).unwrap_or_default(),
+                title: t.full_title(),
+            });
+        }
+        let mapped_idx = mapped_idx?;
+        let plat = if cfg!(target_os = "android") { "android" } else { "desktop_win" };
+        let (entity_type, entity_id, from, session) = match &self.player.source {
+            Source::Wave { preset, session, .. } => {
+                let station_id = if preset.contains(':') { preset.clone() } else { format!("user:{preset}") };
+                ("RADIO", station_id, format!("{plat}-radio-default"), session.clone().unwrap_or_default())
+            }
+            Source::Manual => match self.playing_from.as_ref() {
+                Some(pf) if pf.kind == S::Liked => {
+                    let uid = self.account.as_ref().map_or(0, |a| a.uid);
+                    if uid != 0 {
+                        ("PLAYLIST", format!("{uid}:3"), format!("{plat}-own_tracks-track-default"), String::new())
+                    } else {
+                        ("VARIOUS", String::new(), format!("{plat}-own_tracks-track-default"), String::new())
+                    }
+                }
+                Some(pf) => match &pf.page {
+                    Some(Page::Album(id)) => ("ALBUM", id.clone(), format!("{plat}-album-default"), String::new()),
+                    Some(Page::Playlist(uid, kind)) => ("PLAYLIST", format!("{uid}:{kind}"), format!("{plat}-playlist-default"), String::new()),
+                    Some(Page::Artist(id)) => ("ARTIST", id.clone(), format!("{plat}-artist-default"), String::new()),
+                    _ => ("VARIOUS", String::new(), format!("{plat}-default"), String::new()),
+                },
+                None => ("VARIOUS", String::new(), format!("{plat}-default"), String::new()),
+            },
+        };
+        let repeat_mode = match self.player.repeat {
+            Repeat::Off => "NONE",
+            Repeat::All => "ALL",
+            Repeat::One => "ONE",
+        };
+        let duration_ms = self.player.dur_ms.max(cur.duration_ms.unwrap_or(0));
+        let progress_ms = if duration_ms > 0 { self.player.pos_ms.min(duration_ms) } else { self.player.pos_ms };
+        Some(YnisonNow {
+            entity_type,
+            entity_id,
+            from,
+            tracks,
+            index: mapped_idx,
+            progress_ms,
+            duration_ms,
+            repeat_mode,
+            session,
+        })
+    }
+
+    /// Marks playback as changed so the next debounced tick publishes it to Ynison.
+    pub fn mark_ynison_dirty(&mut self) {
+        self.ynison_dirty = true;
+        self.ynison_local_touched = true;
+    }
+
+    /// Fetches the latest cross-device playback state from Ynison and restores it if newer.
+    pub fn pull_ynison(&mut self, boot: bool) {
+        if self.headless || self.session != Session::Live || !self.network.online || self.ynison_pull_in_flight {
+            return;
+        }
+        self.ynison_pull_in_flight = true;
+        self.ynison_pulled_at = self.now;
+        let b = self.backend.clone();
+        let dev = self.ynison_device_id.clone();
+        let boot_gen = self.boot_gen;
+        self.job(
+            async move {
+                let state = b.ynison_playing(&dev).await.ok().flatten()?;
+                if state.track_ids.is_empty() || state.index >= state.track_ids.len() {
+                    return None;
+                }
+                let start = state.index.saturating_sub(20);
+                let end = (state.index + 41).min(state.track_ids.len());
+                let window_ids: Vec<String> = state.track_ids[start..end].to_vec();
+                let target_id = state.track_ids[state.index].clone();
+                let fetched = b.tracks(&window_ids).await.ok()?;
+                if fetched.is_empty() {
+                    return None;
+                }
+                let by_id: HashMap<String, Track> = fetched.into_iter().map(|t| (t.id.clone(), t)).collect();
+                let mut ordered = Vec::with_capacity(window_ids.len());
+                let mut target_idx = None;
+                for id in window_ids {
+                    if let Some(track) = by_id.get(&id) {
+                        if id == target_id && target_idx.is_none() {
+                            target_idx = Some(ordered.len());
+                        }
+                        ordered.push(track.clone());
+                    }
+                }
+                let idx = target_idx?;
+                Some((state, ordered, idx))
+            },
+            move |s, _, res| {
+                s.ynison_pull_in_flight = false;
+                if s.boot_gen != boot_gen || s.session != Session::Live {
+                    return;
+                }
+                let Some((remote, tracks, idx)) = res else { return };
+                s.apply_ynison_state(remote, tracks, idx, boot);
+            },
+        );
+    }
+
+    fn apply_ynison_state(&mut self, remote: YnisonState, tracks: Vec<Track>, idx: usize, boot: bool) {
+        if idx >= tracks.len() || self.player.playing || self.player.loading {
+            return;
+        }
+        if boot && self.ynison_local_touched {
+            return;
+        }
+        let remote_id = tracks[idx].id.as_str();
+        let local_id = self.current().map(|t| t.id.as_str());
+        let from_other = !remote.device_id.is_empty() && remote.device_id != self.ynison_device_id;
+        let newer = remote.timestamp_ms > self.ynison_seen_ms;
+        let should_apply = if local_id.is_none() {
+            true
+        } else if (!from_other && !boot) || (!newer && self.ynison_seen_ms > 0) {
+            false
+        } else {
+            local_id != Some(remote_id) || self.player.pos_ms.abs_diff(remote.progress_ms) > 5_000
+        };
+        self.ynison_seen_ms = self.ynison_seen_ms.max(remote.timestamp_ms);
+        if !should_apply {
+            return;
+        }
+        let track = tracks[idx].clone();
+        let dur = track.duration_ms.unwrap_or(0);
+        let pos = if dur > 0 { remote.progress_ms.min(dur.saturating_sub(1000)) } else { remote.progress_ms };
+        self.player.original = tracks.clone();
+        self.player.queue = tracks;
+        self.player.index = Some(idx);
+        self.player.source = if remote.entity_type == "RADIO" && !remote.entity_id.is_empty() {
+            let preset = remote.entity_id.strip_prefix("user:").unwrap_or(&remote.entity_id).to_owned();
+            Source::Wave { preset, batch: None, session: None, round: 0 }
+        } else {
+            Source::Manual
+        };
+        self.playing_from = None;
+        self.player.playing = false;
+        self.player.loading = false;
+        self.player.pos_ms = pos;
+        self.player.dur_ms = dur;
+        self.player.resume_ms = Some(pos);
+        self.player.current_audio = None;
+        self.player.next_audio = None;
+        self.load_lyrics_for_current();
+        self.probe_max_quality(&track);
+        if let Some(key) = State::cover_key(track.cover_template()) {
+            self.art.pixels(&key);
+        }
+        self.sync_lives();
+        self.save_playback_async();
+        crate::diag_log::event("ynison", &format!("restored track={} pos_ms={pos}", track.id));
+    }
+
+    /// Publishes current playback state to Ynison in the background.
+    pub fn publish_ynison_async(&mut self) {
+        if self.headless || self.session != Session::Live || !self.network.online || self.ynison_in_flight {
+            return;
+        }
+        let Some(now) = self.ynison_now() else {
+            self.ynison_dirty = false;
+            return;
+        };
+        self.ynison_dirty = false;
+        self.ynison_in_flight = true;
+        self.ynison_published_at = self.now;
+        let b = self.backend.clone();
+        let dev = self.ynison_device_id.clone();
+        let boot_gen = self.boot_gen;
+        self.job(
+            async move { b.ynison_publish(&dev, now, Duration::from_secs(8)).await },
+            move |s, _, res| {
+                s.ynison_in_flight = false;
+                if s.boot_gen != boot_gen {
+                    return;
+                }
+                match res {
+                    Ok(ts) => {
+                        s.ynison_seen_ms = s.ynison_seen_ms.max(ts);
+                    }
+                    Err(e) => {
+                        crate::diag_log::event("ynison", &format!("publish err: {e}"));
+                    }
+                }
+            },
+        );
+    }
+
+    /// Best-effort bounded publish used when quitting the app so other devices get the final spot.
+    pub fn publish_ynison_blocking(&mut self) {
+        if self.headless || self.session != Session::Live || !self.network.online {
+            return;
+        }
+        let Some(now) = self.ynison_now() else { return };
+        self.ynison_dirty = false;
+        let b = self.backend.clone();
+        let dev = self.ynison_device_id.clone();
+        crate::net::runtime().block_on(async move {
+            let _ = tokio::time::timeout(Duration::from_millis(1800), b.ynison_publish(&dev, now, Duration::from_millis(1500))).await;
+        });
     }
 
     /// Returns true when something the view shows (not a live value) changed.

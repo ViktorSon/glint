@@ -265,16 +265,27 @@ impl State {
         });
     }
 
-    /// The open page's playlist, when it's one of the account's own.
+    /// The open page's playlist, when it's one of the account's own editable playlists.
     pub fn open_own_playlist(&self) -> Option<Owned> {
         match self.page {
-            Page::Playlist(uid, kind) if self.owns(uid) && kind != 3 => Some((uid, kind)),
+            Page::Playlist(uid, kind)
+                if self.owns(uid)
+                    && kind != 3
+                    && !self.detail.yandex_playlist
+                    && self.detail.page.as_ref() == Some(&self.page)
+                    && matches!(self.detail.state, Load::Ready(_)) =>
+            {
+                Some((uid, kind))
+            }
             _ => None,
         }
     }
 
     /// Merges locally uploaded tracks and any saved custom ordering into `tracks`.
     pub(crate) fn apply_local_playlist(&mut self, uid: i64, kind: i64, tracks: &mut Vec<Track>) {
+        if !self.owns(uid) || kind == 3 {
+            return;
+        }
         let key = format!("{uid}:{kind}");
         let Some(data) = self.local_playlists.get(&key) else { return };
         for lt in data.local_tracks.iter().rev() {
@@ -301,7 +312,7 @@ impl State {
 
     /// Persists the current order and moves the track on the server when the user owns the playlist.
     pub fn persist_playlist_move(&mut self, uid: i64, kind: i64, from: usize, to: usize) {
-        if from == to || to >= self.detail.tracks.len() {
+        if !self.owns(uid) || kind == 3 || from == to || to >= self.detail.tracks.len() {
             return;
         }
         let key = format!("{uid}:{kind}");
@@ -396,12 +407,11 @@ impl State {
     }
 
     pub fn upload_playlist_handles(&mut self, uid: i64, kind: i64, handles: Vec<rune::FileHandle>) {
-        if handles.is_empty() {
+        if handles.is_empty() || !self.owns(uid) || kind == 3 {
             return;
         }
         let store = self.download_store.clone();
         let backend = self.backend.clone();
-        let own = self.owns(uid) && kind != 3;
         self.job(
             async move {
                 let mut loaded = Vec::new();
@@ -426,8 +436,7 @@ impl State {
                     }
                     hash ^= arc_bytes.len() as u64;
                     let mut track_id = format!("local-{hash:016x}");
-                    if own
-                        && let Ok(ugc_id) = backend.playlist_upload_ugc(uid, kind, &filename, &arc_bytes).await
+                    if let Ok(ugc_id) = backend.playlist_upload_ugc(uid, kind, &filename, &arc_bytes).await
                         && !ugc_id.trim().is_empty()
                     {
                         track_id = ugc_id;

@@ -539,7 +539,7 @@ fn track_row_at(s: &State, t: &Track, src: ListSrc, qi: Option<usize>, num: Opti
     let reorderable = !super::is_mobile()
         && (queue
             || (src == ListSrc::Detail
-                && matches!(s.page, Page::Playlist(..))
+                && s.open_own_playlist().is_some()
                 && s.detail.sort == TrackSort::Original
                 && s.detail.filter.text.trim().is_empty()
                 && s.detail.tracks.len() > 1));

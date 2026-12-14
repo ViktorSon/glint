@@ -272,7 +272,7 @@ fn head_buttons(s: &State) -> El {
 
     let mut right = row().gap(8.0).items_center();
     let mut has_right = false;
-    if let Some(Page::Playlist(uid, kind)) = d.page {
+    if let Some((uid, kind)) = s.open_own_playlist() {
         let upload = Button::new(S::UploadTrack.get(lang))
             .variant(ButtonVariant::Neutral)
             .icon(&icons::UPLOAD)
@@ -1203,7 +1203,7 @@ pub(super) fn detail(s: &State, w: f32) -> El {
     } else {
         kit::scroll_page_live(key, body)
     };
-    if let Page::Playlist(uid, kind) = s.page {
+    if let Some((uid, kind)) = s.open_own_playlist() {
         page_el.on_drop_files(move |s: &mut State, paths: &[std::path::PathBuf], _tx: &mut Tx| {
             s.upload_playlist_files(uid, kind, paths.to_vec());
         })

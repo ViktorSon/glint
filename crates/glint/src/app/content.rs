@@ -556,22 +556,25 @@ impl State {
     }
 
     pub(crate) fn show_playlist(&mut self, p: Playlist) {
-        let own = self.account.as_ref().is_some_and(|a| a.uid == p.uid);
+        let (owner_label, is_ym) = playlist_owner_display(p.owner.as_ref(), self.lang);
+        let generated = p.generated_playlist_type.is_some();
+        let own = self.account.as_ref().is_some_and(|a| a.uid == p.uid) && !is_ym && !generated;
         self.detail.like_key = (!own).then(|| format!("playlist:{}:{}", p.uid, p.kind));
         let owner = p.owner.as_ref().map(|o| o.login.as_str()).filter(|l| !l.is_empty()).map_or_else(|| p.uid.to_string(), str::to_owned);
         self.detail.link = Some(format!("https://music.yandex.ru/users/{owner}/playlists/{}", p.kind));
         self.detail.cover = p.cover_template().map(str::to_owned);
         let mut tracks: Vec<Track> = p.resolved_tracks().cloned().collect();
-        self.apply_local_playlist(p.uid, p.kind, &mut tracks);
+        if own && p.kind != 3 {
+            self.apply_local_playlist(p.uid, p.kind, &mut tracks);
+        }
         self.detail.tracks = tracks;
         let mut facts = self.length_facts();
         if let Some(d) = p.description.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
             facts.push((S::Description, d.to_owned()));
         }
         self.detail.title = p.title;
-        let (owner_label, is_ym) = playlist_owner_display(p.owner.as_ref(), self.lang);
         self.detail.subtitle = owner_label;
-        self.detail.yandex_playlist = is_ym;
+        self.detail.yandex_playlist = is_ym || generated;
         self.detail.playlist_private = p.visibility.as_deref() == Some("private");
         self.detail.facts = facts;
         self.detail.state = Load::Ready(());
@@ -674,7 +677,9 @@ impl State {
         self.job(async move { b.playlist(uid, kind, &fc, fc_on).await }, move |s, _, res| match res {
             Ok(p) => {
                 let mut tracks: Vec<Track> = p.resolved_tracks().cloned().collect();
-                s.apply_local_playlist(uid, kind, &mut tracks);
+                if p.generated_playlist_type.is_none() {
+                    s.apply_local_playlist(uid, kind, &mut tracks);
+                }
                 s.play_list_from(tracks, S::Playlist, title, Page::Playlist(uid, kind));
             }
             Err(e) => s.error_toast(&e),

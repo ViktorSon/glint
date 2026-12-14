@@ -1,9 +1,9 @@
 //! Confirmation and text-input dialogs (batch downloads, download deletion, playlist naming/deletion).
 
-use rune::{Cursor, El, col, icon, row};
+use rune::{Align, Cursor, El, TextStyle, col, icon, row};
 
 use crate::app::State;
-use crate::i18n::S;
+use crate::i18n::{Lang, S};
 use crate::store::QualityPref;
 use crate::theme as th;
 use crate::ui::{
@@ -11,6 +11,13 @@ use crate::ui::{
     kit::{self, GlowPress as _, Hover as _, label},
     np_icons,
 };
+
+fn modal_desc(text: impl Into<String>) -> El {
+    label(text.into(), TextStyle::new(13.5, 430.0).family(th::SANS).lh(19.0), th::text2())
+        .wrap()
+        .w_full()
+        .align(Align::Center)
+}
 
 pub fn download_confirm(s: &State, w: f32, _h: f32) -> El {
     let tracks = s.download_confirm.as_deref().unwrap_or(&[]);
@@ -23,13 +30,12 @@ pub fn download_confirm(s: &State, w: f32, _h: f32) -> El {
     } else {
         lang.tracks(count)
     };
-    let summary = label(summary_text, th::SMALL, th::text2());
+    let summary = modal_desc(summary_text);
 
     let quality_section = col()
         .key("download-quality-section")
         .w_full()
-        .gap(8.0)
-        .child(label(S::DownloadQuality.get(lang), th::LABEL, th::text3()).pl(2.0))
+        .gap(6.0)
         .child(download_quality_choice(s, total_secs));
 
     kit::dialog_head(
@@ -39,8 +45,8 @@ pub fn download_confirm(s: &State, w: f32, _h: f32) -> El {
         Some(summary),
         vec![quality_section],
         vec![
+            kit::btn_modal_primary("download-accept", S::Download.get(lang), None).on_press(|s: &mut State| s.confirm_download()),
             kit::btn_modal_cancel("download-cancel", S::Cancel.get(lang)).on_press(|s: &mut State| s.cancel_download()),
-            kit::btn_modal_primary("download-accept", S::Download.get(lang), Some(&icons::DOWNLOAD)).on_press(|s: &mut State| s.confirm_download()),
         ],
         State::cancel_download,
     )
@@ -76,18 +82,17 @@ fn download_quality_choice(s: &State, total_secs: u64) -> El {
             .label(title)
             .checked(on)
             .w_full()
-            .h(52.0)
+            .h(50.0)
             .pl(14.0)
             .pr(12.0)
             .gap(10.0)
-            .radius(12.0)
+            .radius(14.0)
             .continuous_corners()
             .items_center()
             .cursor(Cursor::Pointer)
-            .fill(if on { th::block_raised() } else { th::block_fill() })
-            .border(1.0, if on { th::glass_border_strong() } else { th::block_border() })
-            .hov(th::glass_hover())
-            .glow_press(12.0)
+            .fill(if on { th::glass_hover() } else { rune::Color::TRANSPARENT })
+            .hov(th::glass_fill())
+            .glow_press(14.0)
             .on_press(move |s: &mut State| s.download_quality = quality)
             .child(text_col)
             .children(size_el)
@@ -99,20 +104,28 @@ fn download_quality_choice(s: &State, total_secs: u64) -> El {
 
 pub fn delete_download_confirm(s: &State, w: f32, _h: f32) -> El {
     let lang = s.lang;
-    let batch = s.delete_download_confirm.as_ref().is_some_and(|tracks| tracks.len() > 1);
+    let count = s.delete_download_confirm.as_ref().map_or(0, Vec::len);
+    let batch = count > 1;
     let title = if batch { S::DeleteDownloadsConfirm } else { S::DeleteDownloadConfirm };
-    let verb = match lang {
-        crate::i18n::Lang::Ru => "Удалить",
-        crate::i18n::Lang::En => "Delete",
+    let desc = match (lang, batch) {
+        (Lang::Ru, true) => format!("Скачанные файлы ({count}) будут удалены с этого устройства."),
+        (Lang::Ru, false) => "Файл будет удалён с этого устройства. Его можно скачать снова позже.".to_owned(),
+        (Lang::En, true) => format!("Downloaded files ({count}) will be removed from this device."),
+        (Lang::En, false) => "The file will be removed from this device. You can download it again later.".to_owned(),
     };
-    kit::dialog(
+    let verb = match lang {
+        Lang::Ru => "Удалить",
+        Lang::En => "Delete",
+    };
+    kit::dialog_head(
         "delete-download-confirm",
         w,
         title.get(lang),
+        Some(modal_desc(desc)),
         vec![],
         vec![
+            kit::btn_modal_danger("delete-download-accept", verb, None).on_press(|s: &mut State| s.confirm_delete_download()),
             kit::btn_modal_cancel("delete-download-cancel", S::Cancel.get(lang)).on_press(|s: &mut State| s.cancel_delete_download()),
-            kit::btn_modal_danger("delete-download-accept", verb, Some(&icons::TRASH)).on_press(|s: &mut State| s.confirm_delete_download()),
         ],
         State::cancel_delete_download,
     )
@@ -124,7 +137,7 @@ pub fn name_dialog(s: &State, w: f32) -> El {
     let (title, action) = if creating { (S::NewPlaylist, S::Create) } else { (S::RenamePlaylist, S::Save) };
     let p = s.pal();
     let input_style = if kit::is_mobile() {
-        rune::TextStyle::new(16.0, 480.0).family(th::SANS).lh(22.0)
+        TextStyle::new(16.0, 480.0).family(th::SANS).lh(22.0)
     } else {
         th::BODY
     };
@@ -149,8 +162,8 @@ pub fn name_dialog(s: &State, w: f32) -> El {
                 .child(row().grow(1.0).min_w(0.0).h_full().items_center().clip_rounded(0.0).child(field)),
         ],
         vec![
-            kit::btn_modal_cancel("name-cancel", S::Cancel.get(lang)).on_press(|s: &mut State| s.close_name_dialog()),
             kit::btn_modal_primary("name-accept", action.get(lang), None).opacity(if empty { 0.45 } else { 1.0 }).on_press(|s: &mut State| s.submit_name()),
+            kit::btn_modal_cancel("name-cancel", S::Cancel.get(lang)).on_press(|s: &mut State| s.close_name_dialog()),
         ],
         State::close_name_dialog,
     )
@@ -159,21 +172,26 @@ pub fn name_dialog(s: &State, w: f32) -> El {
 pub fn delete_playlist_confirm(s: &State, w: f32) -> El {
     let lang = s.lang;
     let verb = match lang {
-        crate::i18n::Lang::Ru => "Удалить",
-        crate::i18n::Lang::En => "Delete",
+        Lang::Ru => "Удалить",
+        Lang::En => "Delete",
     };
     let title = match lang {
-        crate::i18n::Lang::Ru => "Удалить плейлист?",
-        crate::i18n::Lang::En => "Delete playlist?",
+        Lang::Ru => "Удалить плейлист?",
+        Lang::En => "Delete playlist?",
     };
-    kit::dialog(
+    let desc = match lang {
+        Lang::Ru => "Плейлист будет удалён из вашей коллекции без возможности восстановления.",
+        Lang::En => "This playlist will be removed from your library permanently.",
+    };
+    kit::dialog_head(
         "delete-playlist",
         w,
         title,
+        Some(modal_desc(desc)),
         vec![],
         vec![
+            kit::btn_modal_danger("delete-playlist-accept", verb, None).on_press(|s: &mut State| s.delete_playlist()),
             kit::btn_modal_cancel("delete-playlist-cancel", S::Cancel.get(lang)).on_press(|s: &mut State| s.delete_playlist_confirm = None),
-            kit::btn_modal_danger("delete-playlist-accept", verb, Some(&icons::TRASH)).on_press(|s: &mut State| s.delete_playlist()),
         ],
         |s| s.delete_playlist_confirm = None,
     )

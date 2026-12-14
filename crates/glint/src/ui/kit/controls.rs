@@ -275,17 +275,18 @@ fn modal_pill(key: impl Into<String>, name: &str, bg: Color, hov: Color, press: 
     let mobile = super::is_mobile();
     let h = if mobile { 46.0 } else { 42.0 };
     let r = h * 0.5;
-    let st = TextStyle::new(if mobile { 15.5 } else { 14.5 }, 640.0).family(th::SANS).lh(20.0);
+    let st = TextStyle::new(if mobile { 15.0 } else { 14.5 }, 600.0).family(th::SANS).lh(20.0);
     let mut b = row()
         .key(key)
         .role("button")
         .label(name)
-        .grow(1.0)
+        .w_full()
         .min_w(0.0)
         .h(h)
         .px(16.0)
         .gap(8.0)
         .radius(r)
+        .continuous_corners()
         .center()
         .cursor(Cursor::Pointer)
         .fill(bg)
@@ -293,7 +294,7 @@ fn modal_pill(key: impl Into<String>, name: &str, bg: Color, hov: Color, press: 
         .press(press)
         .glow_press(r);
     if let Some(i) = ic {
-        b = b.child(icon(i, 16.5).color(ink));
+        b = b.child(icon(i, 16.0).color(ink));
     }
     b.child(text(name.to_owned()).font(st).color(ink).truncate())
 }

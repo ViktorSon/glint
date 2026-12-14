@@ -160,10 +160,6 @@ pub fn block_fill() -> Color {
 pub fn block_raised() -> Color {
     if light() { rgba(0x000000, 0.065) } else { rgba(0xffffff, 0.095) }
 }
-/// Subtle border around grouped blocks where contrast needs an edge.
-pub fn block_border() -> Color {
-    if light() { rgba(0x000000, 0.06) } else { rgba(0xffffff, 0.08) }
-}
 /// Hairline divider inside grouped content blocks and menus.
 pub fn block_sep() -> Color {
     if light() { rgba(0x000000, 0.065) } else { rgba(0xffffff, 0.075) }

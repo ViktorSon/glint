@@ -449,21 +449,30 @@ pub fn dialog(key: &str, w: f32, title: &str, body: Vec<El>, buttons: Vec<El>, d
 pub fn dialog_head(key: &str, w: f32, title: &str, badge: Option<El>, body: Vec<El>, buttons: Vec<El>, dismiss: fn(&mut State)) -> El {
     let light = th::light();
     let mobile = is_mobile();
-    let width = if mobile { (w - 32.0).clamp(280.0, 384.0) } else { 404.0_f32.min(w - 32.0) };
-    let title_style = TextStyle::new(if mobile { 19.5 } else { 20.0 }, 700.0).family(th::SANS).tracking(-0.3).lh(25.0);
+    let has_body = !body.is_empty();
+    let width = if mobile {
+        if has_body { (w - 44.0).clamp(284.0, 336.0) } else { (w - 56.0).clamp(272.0, 320.0) }
+    } else if has_body {
+        328.0_f32.min(w - 32.0)
+    } else {
+        304.0_f32.min(w - 32.0)
+    };
+    let title_style = TextStyle::new(if mobile { 17.5 } else { 17.0 }, 620.0).family(th::SANS).tracking(-0.25).lh(22.5);
     let head = match badge {
         Some(b) => col()
             .w_full()
-            .gap(4.0)
+            .px(6.0)
+            .gap(6.0)
             .items_center()
-            .child(label(title.to_owned(), title_style, th::text()).wrap().align(Align::Center))
+            .child(label(title.to_owned(), title_style, th::text()).wrap().w_full().align(Align::Center))
             .child(b),
         None => row()
             .w_full()
+            .px(6.0)
             .justify_center()
-            .child(label(title.to_owned(), title_style, th::text()).wrap().align(Align::Center)),
+            .child(label(title.to_owned(), title_style, th::text()).wrap().w_full().align(Align::Center)),
     };
-    let card_r = crate::ui::ds::modal_r();
+    let card_r = 28.0;
     let card_tr = Transition::asymmetric(Transition::offset(0.0, 10.0), Transition::offset(0.0, 6.0)).springs(th::RISE);
     let content_tr = Transition::opacity().springs(th::RISE);
     let kb = if mobile { keyboard_inset() } else { 0.0 };
@@ -480,14 +489,14 @@ pub fn dialog_head(key: &str, w: f32, title: &str, badge: Option<El>, body: Vec<
     let content = col()
         .key(format!("{key}-content"))
         .w_full()
-        .px(if mobile { 22.0 } else { 24.0 })
-        .pt(if mobile { 24.0 } else { 26.0 })
-        .pb(if mobile { 20.0 } else { 22.0 })
+        .px(18.0)
+        .pt(24.0)
+        .pb(18.0)
         .gap(16.0)
         .transition(content_tr)
         .child(head.focusable(true).tab_index(-1).autofocus())
         .children(body)
-        .child(row().w_full().pt(6.0).gap(10.0).items_center().children(buttons));
+        .child(col().w_full().pt(4.0).gap(8.0).children(buttons));
     let card = el()
         .key(format!("{key}-card"))
         .role("dialog")

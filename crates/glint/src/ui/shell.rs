@@ -116,7 +116,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 } else {
                     Transition::opacity().combined(Transition::offset(0.0, if mobile { 6.0 } else { 5.0 }))
                 };
-                let exit = Transition::opacity();
+                // On mobile, unmount outgoing scroll pages immediately so two full-screen
+                // virtualized scroll containers never overlap in offscreen transition layers.
+                let exit = if mobile { Transition::none() } else { Transition::opacity() };
                 let springs = rune::SpringPair::new(
                     rune::Spring::new(if mobile { 0.20 } else { 0.21 }, 0.0),
                     rune::Spring::new(if mobile { 0.09 } else { 0.10 }, 0.0),

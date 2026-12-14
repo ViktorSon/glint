@@ -342,7 +342,7 @@ fn mobile_artist_hero_bone(w: f32) -> El {
     let page_w = (w - kit::rail_w()).max(320.0);
     let side_bleed = ((page_w - column(w)) * 0.5).max(0.0);
     let hero_h = (432.0 + kit::safe_top()).round();
-    el().key("detail-head")
+    el().key("detail-head-bone")
         .w(page_w)
         .h(hero_h)
         .ml(-side_bleed)
@@ -380,7 +380,7 @@ fn mobile_collection_hero_bone(w: f32) -> El {
     let page_w = (w - kit::rail_w()).max(320.0);
     let side_bleed = ((page_w - column(w)) * 0.5).max(0.0);
     let top_pad = kit::safe_top() + kit::MOBILE_TOP_H + 8.0;
-    el().key("detail-head")
+    el().key("detail-head-bone")
         .w(page_w)
         .ml(-side_bleed)
         .child(
@@ -593,13 +593,7 @@ fn mobile_collection_hero(s: &State, w: f32) -> El {
         .unwrap_or_else(|| th::rgb(if light { 0xd8dce3 } else { 0x20242c }));
 
     let cover_side = 196.0;
-    let cover_el = el()
-        .key("d-m-col-cover")
-        .w(cover_side)
-        .h(cover_side)
-        .radius(16.0)
-        .shadow(14.0, 34.0, th::rgba(0x000000, if light { 0.16 } else { 0.44 }))
-        .child(head_picture(s, cover_side));
+    let cover_el = head_picture(s, cover_side);
 
     let title_style = TextStyle::new(24.0, 800.0).family(th::SANS).tracking(-0.5).lh(28.0);
     let sub_style = TextStyle::new(13.5, 520.0).family(th::SANS).lh(18.0);

@@ -27,17 +27,21 @@ macro_rules! dlog {
 
 pub mod glue;
 mod icon;
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "linux")]
 mod mpris;
 pub mod place;
 #[cfg(windows)]
-mod resize;
+pub mod resize;
 #[cfg(windows)]
 mod smtc;
 
 /// The platform's media session: one type with the same few calls on each OS.
+#[cfg(target_os = "android")]
+use android::AndroidSession as Session;
 #[cfg(target_os = "macos")]
 use macos::NowPlaying as Session;
 #[cfg(target_os = "linux")]
@@ -52,6 +56,7 @@ pub use smtc::set_app_id;
 /// Gives RUNE's windows the app icon: the title bar, the taskbar button and Alt+Tab.
 /// Call it before the app runs, since each window takes the icon as it opens. (The exe's own icon,
 /// for Explorer and the Start menu, is embedded by `build.rs`.)
+#[allow(dead_code)]
 pub fn set_window_icon() {
     let Some(png) = icon::window_icon() else { return };
     let started = Instant::now();
@@ -361,7 +366,7 @@ fn clip_utf16(s: &str, max: usize) -> String {
 pub struct Desktop {
     on_command: Arc<dyn Fn(Command) + Send + Sync>,
     tray: Option<Tray>,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos", target_os = "android"))]
     session: Option<Session>,
     sent: Sent,
 }
@@ -372,7 +377,7 @@ impl Desktop {
     pub fn start(lang: Lang, want_tray: bool, on_command: impl Fn(Command) + Send + Sync + 'static) -> Desktop {
         let on_command: Arc<dyn Fn(Command) + Send + Sync> = Arc::new(on_command);
         let mut d = Desktop {
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos", target_os = "android"))]
             session: Session::start(on_command.clone()),
             on_command,
             tray: None,
@@ -384,6 +389,9 @@ impl Desktop {
 
     /// Shows or removes the tray icon.
     pub fn set_tray(&mut self, on: bool) {
+        if cfg!(target_os = "android") {
+            return;
+        }
         match (on, self.tray.is_some()) {
             (true, false) => self.tray = self.make_tray(),
             (false, true) => {
@@ -433,7 +441,7 @@ impl Desktop {
         if plan == Plan::default() {
             return false;
         }
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos", target_os = "android"))]
         if let Some(session) = &mut self.session {
             if plan.meta {
                 match now.track {
@@ -459,17 +467,17 @@ impl Desktop {
             tray.set_tooltip(self.sent.tip.clone());
         }
         // The Windows and macOS cards take a picture; MPRIS gets the cover by URL with the track.
-        cfg!(any(windows, target_os = "macos")) && plan.meta && now.track.is_some()
+        cfg!(any(windows, target_os = "macos", target_os = "android")) && plan.meta && now.track.is_some()
     }
 
     /// The cover of `track_id` as a PNG for the media card. It is dropped when that track is no
     /// longer the one playing by the time it arrives.
     pub fn set_cover(&mut self, track_id: &str, png: Vec<u8>) {
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "android"))]
         if let Some(session) = &mut self.session {
             session.cover(track_id, png);
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
         let _ = (track_id, png);
     }
 

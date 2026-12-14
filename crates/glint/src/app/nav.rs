@@ -6,6 +6,33 @@ use super::{DiscSort, LibTab, Load, Page, PinnedItem, Session, State, TrackSort,
 use crate::i18n::S;
 
 impl State {
+    /// Scroll container key for the currently visible page/sub-view.
+    pub(crate) fn current_scroll_key(&self) -> String {
+        match &self.page {
+            Page::Library => self.library.tab.scroll_key().to_owned(),
+            Page::Artist(id) if self.detail.showing_all => format!("artist-{id}-all"),
+            other => other.key(),
+        }
+    }
+
+    fn scroll_key_for(&self, page: &Page) -> String {
+        match page {
+            Page::Library => self.library.tab.scroll_key().to_owned(),
+            other => other.key(),
+        }
+    }
+
+    /// Opens the dedicated Download Manager page, picking Queue when active/failed downloads exist.
+    pub fn open_downloads_manager(&mut self) {
+        let has_queue = self.downloads.values().any(|st| matches!(st, super::DownloadState::Downloading | super::DownloadState::Failed));
+        if has_queue {
+            self.library.dl_manager_tab = super::DownloadManagerTab::Queue;
+        } else if self.library.dl_manager_tab == super::DownloadManagerTab::Queue {
+            self.library.dl_manager_tab = super::DownloadManagerTab::Albums;
+        }
+        self.go(Page::Downloads);
+    }
+
     /// Opens the Collection overview hub from the sidebar rail (or returns to it from a sub-view)
     /// and resets its scroll position to the top.
     pub fn open_collection(&mut self) {
@@ -13,7 +40,7 @@ impl State {
             if self.library.tab != LibTab::Overview {
                 self.load_library_tab(LibTab::Overview);
             } else {
-                self.reset_scroll_key("library");
+                self.reset_scroll_key(LibTab::Overview.scroll_key());
             }
             return;
         }
@@ -25,25 +52,37 @@ impl State {
     pub fn reset_scroll_key(&mut self, key: &str) {
         self.scroll_memory.remove(key);
         clear_scroll(key);
-        self.glide.active = false;
         self.scroll_restore = Some((key.to_owned(), 0.0, self.now + 0.6));
     }
 
-    /// Starts an interruptible critically damped page transition (`0.0` = root dissolve,
-    /// `+1.0` = drill-in/forward, `-1.0` = back).
+    /// Saves the current scroll offset for `key` so back navigation restores the position.
+    pub(crate) fn save_scroll_key(&mut self, key: &str) {
+        if let Some([offset, _]) = page_scroll(key) {
+            self.scroll_memory.insert(key.to_owned(), offset);
+        }
+    }
+
+    /// Restores a previously saved scroll offset for `key` (or starts cleanly at `0`).
+    pub(crate) fn restore_scroll_key(&mut self, key: &str) {
+        clear_scroll(key);
+        self.scroll_restore = self.scroll_memory.get(key).copied().filter(|y| *y > 1.0).map(|y| (key.to_owned(), y, self.now + 4.0));
+    }
+
+    /// Records the spatial direction (`0.0` = tab dissolve, `+1.0` = drill-in/forward, `-1.0` = back)
+    /// for RUNE's GPU-composited page transition, and only drives `page_pop` for Home's live stage.
     pub(crate) fn kick_page_transition(&mut self, dir: f32) {
         if self.headless || self.settings.reduce_motion {
             self.page_pop = super::Pop { t: 1.0, v: 0.0 };
             self.page_dir = 0.0;
             return;
         }
-        let carry = if (self.page_dir - dir).abs() < 0.1 {
-            self.page_pop.v.clamp(0.0, 2.0) * 0.25
-        } else {
-            0.0
-        };
         self.page_dir = dir;
-        self.page_pop = super::Pop { t: 0.0, v: carry };
+        if self.page == Page::Home {
+            let carry = self.page_pop.v.clamp(0.0, 2.0) * 0.25;
+            self.page_pop = super::Pop { t: 0.0, v: carry };
+        } else {
+            self.page_pop = super::Pop { t: 1.0, v: 0.0 };
+        }
     }
 
     pub fn go(&mut self, page: Page) {
@@ -56,7 +95,8 @@ impl State {
         self.blur_edits();
         self.sheet_open = false;
         if self.page == page && !self.np_open {
-            self.reset_scroll_key(&page.key());
+            let key = self.current_scroll_key();
+            self.reset_scroll_key(&key);
             return;
         }
         self.history.push((self.page.clone(), self.np_open));
@@ -68,9 +108,8 @@ impl State {
         if self.settings.reduce_motion {
             self.np = super::Pop::default();
         }
-        self.glide.active = false;
         if self.page != page {
-            let dir = if matches!(page, Page::Album(_) | Page::Playlist(..) | Page::Artist(_)) { 1.0 } else { 0.0 };
+            let dir = if matches!(page, Page::Album(_) | Page::Playlist(..) | Page::Artist(_) | Page::Downloads) { 1.0 } else { 0.0 };
             self.reset_scroll(&page);
             self.page = page.clone();
             self.kick_page_transition(dir);
@@ -82,11 +121,9 @@ impl State {
     /// Remembers the outgoing scroll offset (for Back/Forward history) and resets the incoming
     /// page to the top so sidebar switches, artists, and releases always open at scroll `0`.
     fn reset_scroll(&mut self, to: &Page) {
-        let from = self.page.key();
-        if let Some([offset, _]) = page_scroll(&from) {
-            self.scroll_memory.insert(from, offset);
-        }
-        let key = to.key();
+        let from = self.current_scroll_key();
+        self.save_scroll_key(&from);
+        let key = self.scroll_key_for(to);
         self.scroll_memory.remove(&key);
         clear_scroll(&key);
         self.scroll_restore = Some((key, 0.0, self.now + 0.6));
@@ -94,15 +131,13 @@ impl State {
 
     /// Saves the active page's current scroll offset (for restoring after Now Playing closes).
     pub(crate) fn save_current_scroll(&mut self) {
-        let key = self.page.key();
-        if let Some([offset, _]) = page_scroll(&key) {
-            self.scroll_memory.insert(key, offset);
-        }
+        let key = self.current_scroll_key();
+        self.save_scroll_key(&key);
     }
 
     /// Restores the active page's saved scroll offset when returning from full-screen Now Playing.
     pub(crate) fn restore_current_scroll(&mut self) {
-        let key = self.page.key();
+        let key = self.current_scroll_key();
         if self.np.t >= 0.999 {
             clear_scroll(&key);
         }
@@ -112,9 +147,8 @@ impl State {
     /// Remembers the current scroll offset and schedules restoration for `to`.
     fn keep_scroll(&mut self, to: &Page) {
         self.save_current_scroll();
-        let key = to.key();
-        clear_scroll(&key);
-        self.scroll_restore = self.scroll_memory.get(&key).copied().filter(|y| *y > 1.0).map(|y| (key, y, self.now + 4.0));
+        let key = self.scroll_key_for(to);
+        self.restore_scroll_key(&key);
     }
 
     /// Whether there is a page or player state to go back to (or a sub-view to collapse).
@@ -182,7 +216,6 @@ impl State {
                 self.np = super::Pop { t: if np { 1.0 } else { 0.0 }, v: 0.0 };
             }
         }
-        self.glide.active = false;
         if !same {
             self.keep_scroll(&p);
         } else if was_np && !np {
@@ -201,6 +234,7 @@ impl State {
             Page::Home => "Home",
             Page::Explore => "Explore",
             Page::Library => "Library",
+            Page::Downloads => "Downloads",
             Page::Search => "Search",
             Page::Album(_) => "Album",
             Page::Playlist(_, _) => "Playlist",

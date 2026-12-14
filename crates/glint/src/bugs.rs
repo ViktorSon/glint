@@ -155,6 +155,7 @@ pub struct Swarm {
     pub bugs: Vec<Bug>,
     rng: Rng,
     placed: bool,
+    scared_until: f64,
 }
 
 impl Swarm {
@@ -189,12 +190,18 @@ impl Swarm {
                 last_scale: 1.0,
             })
             .collect();
-        Swarm { seed, bugs, rng, placed: false }
+        Swarm { seed, bugs, rng, placed: false, scared_until: -1.0 }
+    }
+
+    /// Whether a butterfly was recently startled by a click and should keep flying while paused.
+    pub fn is_scared(&self, now: f64) -> bool {
+        now < self.scared_until
     }
 
     /// The bugs near `i` (and `i` itself) take off fast, away from it.
     pub fn scare(&mut self, i: usize, now: f64) {
         let Some(p) = self.bugs.get(i).map(|b| b.pos) else { return };
+        self.scared_until = now + 5.0;
         for (j, b) in self.bugs.iter_mut().enumerate() {
             let (dx, dy) = (b.pos[0] - p[0], b.pos[1] - p[1]);
             let d = (dx * dx + dy * dy).sqrt();

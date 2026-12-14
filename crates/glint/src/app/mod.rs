@@ -29,11 +29,11 @@ use crate::store::{DownloadStore, QualityPref, Settings, Store};
 
 pub use content::playlist_owner_display;
 pub use model::{
-    CardMenu, ClickRipple, DownloadActivity, FromName, Library, Lives, LyricsUi, Player, PlayingFrom, Popover, RowDrag, Sheet, Source, Station, Toast, TrackMenu, WaveChoice,
+    CardMenu, ClickRipple, DownloadActivity, FromName, Library, Lives, LyricsUi, PendingLoad, Player, PlayingFrom, Popover, RowDrag, Sheet, Source, Station, Toast, TrackMenu, WaveChoice,
 };
-pub use motion::{LYRIC_LEAD_MS, PAGE_KEY, Pop, WHEEL_STEP, WheelGlide, clear_scroll, page_scroll, report_scroll, scroll_thumb};
+pub use motion::{LYRIC_LEAD_MS, PAGE_KEY, Pop, WHEEL_STEP, clear_scroll, page_scroll, report_scroll, scroll_thumb};
 pub use types::{
-    AlbumSort, ArtistSort, Detail, DiscKind, DiscSort, DislikeTab, DownloadFail, DownloadState, LibTab, Load, LoginUi, NpTab, Page, PinnedItem, PlaylistSort, PlaylistTab,
+    AlbumSort, ArtistSort, Detail, DiscKind, DiscSort, DislikeTab, DownloadFail, DownloadManagerTab, DownloadState, LibTab, Load, LoginUi, NpTab, Page, PinnedItem, PlaylistSort, PlaylistTab,
     SearchTab, SearchUi, Session, TrackSort, album_kind_name, release_kind_name,
 };
 
@@ -84,8 +84,11 @@ pub struct State {
     /// Downloaded track IDs in newest-first order.
     pub download_order: Vec<String>,
     pub download_activity: Option<DownloadActivity>,
+    pub download_source: Option<Page>,
+    pub download_epoch: Arc<std::sync::atomic::AtomicU64>,
     pub backend: Backend,
     pub headless: bool,
+    pub network: rune::NetworkStatus,
     pub now: f64,
     pub prev_now: f64,
     pub win_w: Cell<f32>,
@@ -95,6 +98,9 @@ pub struct State {
     pub seek_w_dock: Cell<f32>,
     pub seek_w_np: Cell<f32>,
     pub seek_w_home: Cell<f32>,
+    pub seek_h_dock: Cell<f32>,
+    pub seek_h_np: Cell<f32>,
+    pub seek_h_home: Cell<f32>,
     pub seek_px_dock: Cell<u32>,
     pub seek_px_np: Cell<u32>,
     pub seek_px_home: Cell<u32>,
@@ -162,6 +168,20 @@ pub struct State {
     pub backdrop_rev: Option<u32>,
     pub sheet_drag: Pop,
     pub sheet_dragging: bool,
+    pub np_dragging: bool,
+    pub mbar_swipe: Pop,
+    pub mbar_swiping: bool,
+    pub home_swipe: Pop,
+    pub home_swiping: bool,
+    pub np_swipe: Pop,
+    pub np_swiping: bool,
+    pub cover_scale: Pop,
+    pub island_pop: Pop,
+    pub island_last: Option<(String, bool)>,
+    pub sleep_until: Option<f64>,
+    pub sleep_end_of_track: bool,
+    /// Selected index (continuous during drag/wheel) on the iOS-style sleep timer drum picker.
+    /// Sleep timer wheel position removed; kept timer fields below.
     pub sheet_drag_vel: f32,
     pub sheet_drag_mark: Option<(std::time::Instant, f32)>,
     pub sheet_credits: (Option<String>, Load<Vec<ym_api::Credit>>),
@@ -195,14 +215,21 @@ pub struct State {
     pub wave_arc: f32,
     pub wave_arc_to: f32,
     pub wave_arc_vel: f32,
+    pub wave_arc_last_slot: i32,
     pub lib_head_hover: Option<&'static str>,
     pub wave_hover: Option<String>,
     /// Active hover/scrub preview over a track seek bar: `(bar_key, frac, local_x)`.
     pub seek_hover: Option<(&'static str, f32, f32)>,
-    pub glide: WheelGlide,
     pub scroll_memory: HashMap<String, f32>,
     pub scroll_restore: Option<(String, f32, f64)>,
-    pub restore_kick_at: f64,
+    /// True while the window is actually visible on screen (false when hidden, minimized, or occluded).
+    pub window_visible: bool,
+    /// True while the window holds OS keyboard focus.
+    pub window_focused: bool,
+    /// True while the system is sleeping or the screen is locked.
+    pub system_sleeping: bool,
+    /// Timestamp of the last 2048-point FFT audio analysis call.
+    pub last_fft_at: f64,
     /// The main window was maximized when it hid: maximize it again once it is back.
     pub remax: bool,
     pub art_landed: u64,
@@ -218,18 +245,22 @@ pub struct State {
     pub cover_thumb: Option<Arc<crate::art::Thumb>>,
     pub update: crate::update::Ui,
     pub update_method: glint_update::Method,
+    pub updater: Option<crate::update::Updater>,
     pub fkcensor: crate::fkcensor::FkCensor,
     pub fkcensor_checked: f64,
     pub toasts: Vec<Toast>,
     pub toast_seq: u64,
     pub ripples: Vec<ClickRipple>,
+    #[allow(dead_code)]
     pub ripple_seq: u64,
+    #[allow(dead_code)]
     pub last_ripple_press: Option<(f64, [f32; 2])>,
     pub settings_dirty_at: Option<f64>,
     pub playback_dirty: bool,
     pub playback_saved_at: f64,
     pub scroll_lyrics: bool,
     pub scrubbing: bool,
+    pub vol_dragging: bool,
     pub like_burst: f64,
     pub burst_track: String,
     pub burst_on: bool,
@@ -268,7 +299,8 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(app: Option<AppHandle<State>>, store: Store, settings: Settings, headless: bool) -> State {
+    pub fn new(app: Option<AppHandle<State>>, store: Store, mut settings: Settings, headless: bool) -> State {
+        settings.stage.card = false;
         let lang = settings.lang.as_deref().and_then(Lang::from_code).unwrap_or_else(Lang::system);
         let eq = EqSettings { enabled: settings.eq_enabled, preamp_db: settings.eq_preamp, gains_db: settings.eq_gains };
         const COVER_DISK_MAX: u64 = 128 << 20;
@@ -297,8 +329,11 @@ impl State {
             playlist_add_jobs: HashSet::new(),
             download_order: Vec::new(),
             download_activity: None,
+            download_source: None,
+            download_epoch: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             backend: Backend::None,
             headless,
+            network: rune::NetworkStatus::UNKNOWN,
             now: 0.0,
             prev_now: 0.0,
             win_w: Cell::new(1280.0),
@@ -317,6 +352,9 @@ impl State {
             seek_w_dock: Cell::new(0.0),
             seek_w_np: Cell::new(0.0),
             seek_w_home: Cell::new(0.0),
+            seek_h_dock: Cell::new(2.0),
+            seek_h_np: Cell::new(4.0),
+            seek_h_home: Cell::new(2.5),
             seek_px_dock: Cell::new(u32::MAX),
             seek_px_np: Cell::new(u32::MAX),
             seek_px_home: Cell::new(u32::MAX),
@@ -353,7 +391,9 @@ impl State {
             wave_choice: settings.wave.clone(),
             player: Player {
                 engine: None,
+                engine_init: false,
                 engine_failed: false,
+                pending_load: None,
                 queue: Vec::new(),
                 original: Vec::new(),
                 index: None,
@@ -406,6 +446,19 @@ impl State {
             backdrop_rev: None,
             sheet_drag: Pop::default(),
             sheet_dragging: false,
+            np_dragging: false,
+            mbar_swipe: Pop::default(),
+            mbar_swiping: false,
+            home_swipe: Pop::default(),
+            home_swiping: false,
+            np_swipe: Pop::default(),
+            np_swiping: false,
+            cover_scale: Pop { t: 1.0, v: 0.0 },
+            island_pop: Pop::default(),
+            island_last: None,
+            sleep_until: None,
+            sleep_end_of_track: false,
+            // sleep timer starts inactive
             sheet_drag_vel: 0.0,
             sheet_drag_mark: None,
             sheet_credits: (None, Load::Idle),
@@ -436,15 +489,18 @@ impl State {
             wave_arc: 0.0,
             wave_arc_to: 0.0,
             wave_arc_vel: 0.0,
+            wave_arc_last_slot: 0,
             swarm: crate::bugs::Swarm::new(0, 3),
             bug_geom: RefCell::new(crate::bugs::Geom::default()),
-            glide: WheelGlide::default(),
             scroll_memory: HashMap::new(),
             scroll_restore: None,
             lib_head_hover: None,
             wave_hover: None,
             seek_hover: None,
-            restore_kick_at: 0.0,
+            window_visible: true,
+            window_focused: true,
+            system_sleeping: false,
+            last_fft_at: -1.0,
             remax: false,
             art_landed: 0,
             ui_animating: false,
@@ -460,6 +516,7 @@ impl State {
             likes_loaded: false,
             update: crate::update::Ui::default(),
             update_method: crate::update::method(),
+            updater: None,
             fkcensor: crate::fkcensor::FkCensor::default(),
             fkcensor_checked: -600.0,
             toasts: Vec::new(),
@@ -472,6 +529,7 @@ impl State {
             playback_saved_at: 0.0,
             scroll_lyrics: false,
             scrubbing: false,
+            vol_dragging: false,
             like_burst: -100.0,
             burst_track: String::new(),
             burst_on: false,

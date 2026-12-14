@@ -28,7 +28,7 @@ pub fn save(store: &Store) {
         return;
     }
     let (position, size) = p.restore.unwrap_or((p.position, p.content_size));
-    store.save_window(&SavedWindow { position, size, maximized: p.maximized });
+    store.save_window(&SavedWindow { position, size, scale: p.scale, maximized: p.maximized });
 }
 
 /// Before the window hides. It gives its GPU back then and RUNE makes it again on the next
@@ -48,18 +48,47 @@ pub fn maximized() -> Option<bool> {
     WINDOW.with(|w| w.borrow().as_ref().and_then(rune::WindowHandle::placement)).map(|p| p.maximized)
 }
 
-/// Whether a saved frame's top band (where it is grabbed) is still on a display.
+/// Whether a rectangle intersects any connected display (cross-platform via `rune::displays`).
+pub fn rect_on_screen(position: (i32, i32), size: (u32, u32)) -> bool {
+    let displays = rune::displays();
+    if displays.is_empty() {
+        return true;
+    }
+    let (x, y) = position;
+    let (r, b) = (x + (size.0 as i32).max(1), y + (size.1 as i32).max(1));
+    displays.iter().any(|d| {
+        let (dx, dy) = d.position;
+        let (dr, db) = (dx + d.size.0 as i32, dy + d.size.1 as i32);
+        x < dr && r > dx && y < db && b > dy
+    })
+}
+
+/// Clamps a window's `(x, y)` position so the entire window stays inside the nearest monitor's work area.
 #[cfg(windows)]
-pub fn on_screen(w: &SavedWindow) -> bool {
+pub fn clamp_pos(position: (i32, i32), size: (f32, f32)) -> (i32, i32) {
     use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect};
-    let (x, y) = w.position;
-    let band = RECT { left: x + 40, top: y, right: x + (w.size.0 as i32 - 40).max(41), bottom: y + 40 };
-    // SAFETY: a plain query with a valid rectangle.
-    !unsafe { MonitorFromRect(&band, MONITOR_DEFAULTTONULL) }.is_invalid()
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect};
+    let (x, y) = position;
+    let w = size.0.round().max(1.0) as i32;
+    let h = size.1.round().max(1.0) as i32;
+    let rect = RECT { left: x, top: y, right: x + w, bottom: y + h };
+    // SAFETY: plain read-only monitor query with initialized struct size.
+    let mon = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) };
+    if mon.is_invalid() {
+        return position;
+    }
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: `mon` is a valid monitor handle checked above and `info.cbSize` is initialized.
+    if unsafe { GetMonitorInfoW(mon, &mut info) }.as_bool() {
+        let wa = info.rcWork;
+        let max_x = (wa.right - w).max(wa.left);
+        let max_y = (wa.bottom - h).max(wa.top);
+        return (x.clamp(wa.left, max_x), y.clamp(wa.top, max_y));
+    }
+    position
 }
 
 #[cfg(not(windows))]
-pub fn on_screen(_: &SavedWindow) -> bool {
-    true
+pub fn clamp_pos(position: (i32, i32), _size: (f32, f32)) -> (i32, i32) {
+    position
 }

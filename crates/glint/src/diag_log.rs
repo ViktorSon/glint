@@ -43,6 +43,22 @@ pub fn init(dir: Option<PathBuf>, enabled: bool) {
         return;
     }
     let _ = std::thread::Builder::new().name("glint-log".into()).spawn(move || writer_loop(&dir, rx));
+    let panic_dir = LOG_DIR.get().cloned();
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(dir) = &panic_dir {
+            let loc = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_else(|| "unknown".into());
+            let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+                (*s).to_owned()
+            } else if let Some(s) = info.payload().downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "non-string panic payload".into()
+            };
+            append_capped(dir, &format!("{} [panic] {loc}: {msg}\n", stamp()));
+        }
+        prev_hook(info);
+    }));
     if enabled {
         event("app", &format!("start version={} arch={} os={}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH, std::env::consts::OS));
     }
@@ -349,7 +365,7 @@ fn platform_system_info() -> (String, String, u64, String) {
     (os, cpu, ram_mb, "unknown".into())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn sample_process_memory() -> String {
     let rss_kb = fs::read_to_string("/proc/self/status")
         .ok()
@@ -360,10 +376,18 @@ fn sample_process_memory() -> String {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 fn platform_system_info() -> (String, String, u64, String) {
-    (std::env::consts::OS.to_owned(), "unknown".into(), 0, "unknown".into())
+    #[cfg(feature = "diag")]
+    let os = procwatch::os_version().unwrap_or(std::env::consts::OS).to_owned();
+    #[cfg(not(feature = "diag"))]
+    let os = std::env::consts::OS.to_owned();
+    let ram_mb = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| s.lines().find_map(|l| l.strip_prefix("MemTotal:")).and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok()))
+        .map_or(0, |kb| kb / 1024);
+    (os, "unknown".into(), ram_mb, "unknown".into())
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 fn sample_process_memory() -> String {
     "mem=n/a".into()
 }

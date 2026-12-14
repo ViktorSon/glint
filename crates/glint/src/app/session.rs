@@ -55,7 +55,6 @@ impl State {
                         s.login.token = TextEdit::new("");
                         s.login.error = None;
                         s.reload_content();
-                        s.toast(S::Offline.get(s.lang));
                     } else {
                         s.login.error = Some(match e {
                             ym_api::Error::Network(_) => S::Offline,

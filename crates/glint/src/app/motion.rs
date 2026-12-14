@@ -1,4 +1,4 @@
-//! UI spring animations (`Pop`) and native spring wheel scrolling (`WheelGlide`).
+//! UI spring animations (`Pop`) and scroll-thumb tracking.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -74,7 +74,7 @@ impl Pop {
             (self.t, self.v) = (1.0, 0.0);
             return true;
         }
-        self.spring(1.0, std::f32::consts::TAU / 0.28, 1.0, dt)
+        self.spring(1.0, std::f32::consts::TAU / 0.135, 1.0, dt)
     }
 
     fn spring(&mut self, target: f32, omega: f32, zeta: f32, dt: f32) -> bool {
@@ -97,21 +97,8 @@ impl Pop {
     }
 }
 
-/// Wheel forwarding for horizontal shelves. RUNE scrolls the page itself when the wheel lands
-/// on a vertical scroll container; a shelf only takes the page's wheel by claiming it here.
-#[derive(Clone, Debug, Default)]
-pub struct WheelGlide {
-    pub key: String,
-    pub target: f32,
-    pub at: f64,
-    pub active: bool,
-}
-
 /// Points one mouse-wheel notch scrolls. Also handed to RUNE as `wheel_line`.
 pub const WHEEL_STEP: f32 = 98.0;
-
-/// Spring used for notched mouse-wheel scrolling.
-const WHEEL_SPRING: rune::Spring = rune::Spring::new(0.24, 0.0);
 
 /// How far ahead of playback the synced lyrics run, in milliseconds.
 pub const LYRIC_LEAD_MS: u64 = 250;
@@ -195,38 +182,4 @@ pub fn clear_scroll(key: &str) {
             t.sync(0.0, 0.0);
         }
     });
-}
-
-impl WheelGlide {
-    /// Applies a wheel delta (`dy` points, positive scrolling up) to scroll container `key`.
-    pub fn wheel_to(&mut self, key: &str, dy: f32, now: f64, reduce: bool, tx: &mut rune::Tx) {
-        let [offset, max] = page_scroll(key).unwrap_or([0.0, f32::MAX]);
-        let delta = -dy;
-        let fresh = !self.active || self.key != key || now - self.at > 0.35 || (self.target - offset).abs() < 0.5 || (delta != 0.0 && (self.target - offset) * delta < 0.0);
-        if fresh {
-            self.key = key.to_owned();
-            self.target = offset;
-        }
-        let next = (self.target + delta).clamp(0.0, max.max(0.0));
-        self.target = next;
-        self.at = now;
-        self.active = (next - offset).abs() > 0.5;
-        if self.active || !fresh {
-            if reduce {
-                tx.scroll_to_y(key, next);
-            } else {
-                tx.scroll_to_with(key, 0.0, next, WHEEL_SPRING);
-            }
-        }
-    }
-
-    /// Forwards a wheel delta to the current page's scroll container.
-    pub fn wheel_page(&mut self, dy: f32, now: f64, reduce: bool, tx: &mut rune::Tx) -> bool {
-        let key = PAGE_KEY.with_borrow(Clone::clone);
-        if key.is_empty() {
-            return false;
-        }
-        self.wheel_to(&key, dy, now, reduce, tx);
-        true
-    }
 }

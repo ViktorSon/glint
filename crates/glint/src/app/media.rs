@@ -69,7 +69,7 @@ impl State {
                 }
                 continue;
             }
-            spawn_cover_load(self.backend.clone(), self.art.clone(), key, self.cache.clone());
+            spawn_cover_load(self.backend.clone(), self.art.clone(), key, self.cache.clone(), self.download_store.clone());
         }
         // Only rebuild the view when a watched cover or playing cover lands; list covers repaint via `Pixels::set`.
         let landed = self.art.watched_landed();
@@ -106,18 +106,21 @@ fn paint_fixture_cover(key: &str) -> Option<crate::art::Decoded> {
     Some(crate::art::Decoded { width: size, height: size, rgba })
 }
 
-fn spawn_cover_load(backend: Backend, art: ArtCache, key: String, disk: Option<Arc<DiskCache>>) {
+fn spawn_cover_load(backend: Backend, art: ArtCache, key: String, disk: Option<Arc<DiskCache>>, downloads: Option<Arc<crate::store::DownloadStore>>) {
     net::spawn(async move {
         let decode_px = decode_px_for_key(&key);
-        // Fast path: compressed bytes warm in RAM or on disk, decoded on the bounded blocking pool.
+        // Fast path: compressed bytes warm in RAM, disk cache, or persistent offline downloads store.
         let from_ram = art.encoded(&key);
         let hit = {
             let _permit = net::decode_limiter().acquire().await.ok();
             let art2 = art.clone();
             let k2 = key.clone();
             let disk2 = disk.clone();
+            let dl2 = downloads.clone();
             tokio::task::spawn_blocking(move || {
-                let raw = from_ram.or_else(|| disk2.as_ref().and_then(|d| d.get(&k2)))?;
+                let raw = from_ram
+                    .or_else(|| disk2.as_ref().and_then(|d| d.get(&k2)))
+                    .or_else(|| dl2.as_ref().and_then(|dl| dl.get_art(&k2)))?;
                 let img = crate::art::decode(&raw, decode_px)?;
                 art2.finish(&k2, Some(img), Some(raw));
                 Some(())

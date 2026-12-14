@@ -26,18 +26,18 @@ impl Lang {
 
     /// The UI language the OS is set to, falling back to English.
     pub fn system() -> Lang {
-        for var in ["GLINT_LANG", "LC_ALL", "LANG"] {
-            if let Some(l) = std::env::var(var).ok().and_then(|v| Lang::from_code(&v)) {
+        if let Some(l) = std::env::var("GLINT_LANG").ok().and_then(|v| Lang::from_code(&v)) {
+            return l;
+        }
+        for tag in rune::system_languages() {
+            if let Some(l) = Lang::from_code(&tag) {
                 return l;
             }
         }
-        #[cfg(windows)]
-        if let Some(l) = windows_locale() {
-            return l;
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(l) = mac_locale() {
-            return l;
+        for var in ["LC_ALL", "LANG"] {
+            if let Some(l) = std::env::var(var).ok().and_then(|v| Lang::from_code(&v)) {
+                return l;
+            }
         }
         Lang::En
     }
@@ -131,31 +131,9 @@ fn plural_ru(n: usize, one: &'static str, few: &'static str, many: &'static str)
 
 /// The first language in macOS's list of preferred ones (an app started from Finder has no
 /// `LANG`): `defaults` prints the list as `("ru-RU", en)`, one entry a line.
-#[cfg(target_os = "macos")]
-fn mac_locale() -> Option<Lang> {
-    let out = std::process::Command::new("defaults").args(["read", "-g", "AppleLanguages"]).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let first = text.split([',', '(', ')', '\n']).map(|t| t.trim().trim_matches('"')).find(|t| !t.is_empty())?;
-    Lang::from_code(first)
-}
-
-#[cfg(windows)]
-fn windows_locale() -> Option<Lang> {
-    // `GetUserDefaultLocaleName` lives in kernel32; ask for it by hand to avoid a feature flag.
-    unsafe extern "system" {
-        fn GetUserDefaultLocaleName(name: *mut u16, len: i32) -> i32;
-    }
-    let mut buf = [0u16; 85];
-    // SAFETY: `buf` is a writable 85-u16 buffer (LOCALE_NAME_MAX_LENGTH) matching `buf.len()`.
-    let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
-    if n <= 0 {
-        return None;
-    }
-    Lang::from_code(&String::from_utf16_lossy(&buf[..(n as usize - 1).min(buf.len())]))
-}
-
 macro_rules! strings {
     ($($id:ident => $en:literal, $ru:literal;)*) => {
+        #[allow(dead_code)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum S { $($id),* }
         impl S {
@@ -176,6 +154,8 @@ strings! {
     Search => "Search", "Поиск";
     Liked => "Liked", "Мне нравится";
     Settings => "Settings", "Настройки";
+    OfflineShort => "Offline", "Нет сети";
+    BackToPlayer => "Player", "Плеер";
     FindSetting => "Search", "Поиск";
     Account => "Account", "Аккаунт";
     AboutApp => "About", "О приложении";
@@ -221,7 +201,7 @@ strings! {
     Nothing => "Nothing here yet", "Здесь пока пусто";
     Retry => "Try again", "Повторить";
     // search
-    SearchHint => "Songs, artists, albums, playlists…", "Треки, исполнители, альбомы, плейлисты…";
+    SearchHint => "Search", "Поиск";
     Tracks => "Tracks", "Треки";
     Albums => "Albums", "Альбомы";
     Artists => "Artists", "Исполнители";
@@ -229,7 +209,7 @@ strings! {
     NoResults => "No results", "Ничего не найдено";
     ShowingFor => "Showing results for “{}”", "Результаты по запросу «{}»";
     TopResult => "Top result", "Лучший результат";
-    ShowAll => "Show all", "Показать все";
+    ShowAll => "All", "Все";
     Track => "Track", "Трек";
     LikedTracks => "Liked tracks", "Мне нравится";
     MonthlyListeners => "Monthly listeners", "Слушателей в месяц";
@@ -244,8 +224,8 @@ strings! {
     LikesCount => "Likes", "Нравится";
     FromRelease => "From the release", "Из релиза";
     ListenersPerMonth => "listeners a month", "слушателей за месяц";
-    RecentSearches => "Recent searches", "Недавние запросы";
-    ListeningHistory => "Listening history", "История прослушивания";
+    RecentSearches => "Recent", "Недавнее";
+    ListeningHistory => "Listening history", "История прослушиваний";
     Download => "Download", "Скачать";
     DownloadAll => "Download all", "Скачать всё";
     DownloadConfirm => "Download all tracks?", "Скачать все треки?";
@@ -266,7 +246,7 @@ strings! {
     DlWhySignIn => "Sign in again to download tracks", "Войдите в аккаунт заново, чтобы скачивать треки";
     DlWhyStorage => "Couldn't save the file to disk", "Не удалось сохранить файл на диск";
     DlWhyService => "Yandex Music is busy, try again later", "Яндекс Музыка перегружена, попробуйте позже";
-    ClearHistory => "Clear history", "Очистить историю";
+    ClearHistory => "Clear", "Очистить";
     Forget => "Remove from history", "Удалить из истории";
     AddToCollection => "Add to collection", "Добавить в коллекцию";
     RemoveFromCollection => "Remove from collection", "Убрать из коллекции";
@@ -284,16 +264,13 @@ strings! {
     WaveByArtist => "My Wave by artist", "Моя волна по исполнителю";
     WaveByRelease => "My Wave by release", "Моя волна по релизу";
     WaveByCollection => "My Wave by collection", "Моя волна по коллекции";
-    PlayerStyle => "Style", "Стиль";
-    PlayerStyleClassic => "Classic", "Классический";
-    PlayerStyleCard => "Card", "Карточка";
     ByTrack => "By track", "По треку";
     ByArtist => "By artist", "По исполнителю";
     ByRelease => "By release", "По релизу";
     MoreWaves => "More waves", "Другие волны";
-    StageLook => "Player appearance", "Вид плеера";
+    StageLook => "Player appearance", "Внешний вид плеера";
     StageReset => "Reset", "Сбросить";
-    StageBack => "Background", "Фон";
+    StageBack => "Background & style", "Фон и оформление";
     Listen => "Listen", "Слушать";
     Pin => "Pin", "Закрепить";
     Pinned => "Pinned to sidebar", "Закреплено в панели";
@@ -302,14 +279,14 @@ strings! {
     ShowLyrics => "Show lyrics", "Показать текст песни";
     DownloadManager => "Downloads", "Загрузки";
     OpenDownloads => "Open downloads folder", "Открыть папку загрузок";
-    ClearDownloadHistory => "Clear download history", "Очистить историю загрузок";
+    ClearDownloadHistory => "Clear", "Очистить";
     DownloadHistoryCleared => "Download history cleared", "История загрузок очищена";
     DownloadAllLiked => "Download Liked", "Скачать «Мне нравится»";
     LyricAlign => "Alignment", "Выравнивание";
     AlignLeft => "Left", "Слева";
     AlignCenter => "Centre", "По центру";
     AlignRight => "Right", "Справа";
-    LyricText => "Lyrics", "Текст";
+    LyricText => "Lyrics", "Текст песни";
     LyricSize => "Size", "Размер";
     SizeSmall => "Small", "Мелкий";
     SizeMedium => "Medium", "Средний";
@@ -331,7 +308,7 @@ strings! {
     All => "All", "Все";
     SetGeneral => "General", "Основные";
     SetAppearance => "Appearance", "Оформление";
-    SetGraphics => "Graphics", "Графика";
+    SetGraphics => "Effects & motion", "Эффекты и анимации";
     SetSystem => "System", "Система";
     SetPlayer => "Player", "Плеер";
     SetLyrics => "Lyrics", "Текст песни";
@@ -395,10 +372,10 @@ strings! {
     ThemeSystem => "System", "Системная";
     Accent => "Accent colour", "Цвет акцента";
     AccentAdaptive => "From cover", "В цвет обложки";
-    Effects => "Background effects", "Эффекты фона";
-    Butterflies => "Butterflies on Home", "Бабочки на главной";
+    Effects => "Dynamic background", "Динамический фон";
+    Butterflies => "Butterflies on Home", "Бабочки на Главной";
     ButterflyCount => "Butterfly count", "Количество бабочек";
-    ReduceMotion => "Disable animations", "Отключить анимации";
+    ReduceMotion => "Reduce animations", "Уменьшить анимации";
     Language => "Language", "Язык";
     Quality => "Audio quality", "Качество звука";
     QualitySaver => "Saver", "Экономия";
@@ -472,31 +449,36 @@ strings! {
     UpdateChecking => "Checking…", "Проверка…";
     UpToDate => "You have the latest version", "У вас последняя версия";
     UpdateAvailable => "Update available:", "Доступно обновление:";
+    UpdateReady => "Ready to restart:", "Готово к перезапуску:";
     UpdateInstall => "Update and restart", "Обновить и перезапустить";
+    UpdateRestart => "Restart to update", "Перезапустить";
     UpdateReleasePage => "Release page", "Страница релиза";
     UpdateDownloading => "Downloading", "Загрузка";
+    UpdateVerifying => "Verifying…", "Проверка…";
     UpdateInstalling => "Installing…", "Установка…";
     UpdateMenuSub => "New version available", "Доступна новая версия";
+    UpdateReadySub => "Downloaded and ready to restart", "Скачано и готово к перезапуску";
     UpdateShort => "Update", "Обновление";
     UpdateFailed => "Couldn't install the update. Try again or download it from GitHub.", "Не удалось установить обновление. Попробуйте ещё раз или скачайте его с GitHub.";
     UpdateManual => "Download the new version from the release page.", "Скачайте новую версию на странице релиза.";
     UpdateToast => "A new version is available", "Доступна новая версия";
+    UpdateReadyToast => "Update ready. Restart to apply.", "Обновление готово. Перезапустите, чтобы применить.";
     SourceCode => "Source code", "Исходный код";
     EqPreset => "Preset", "Пресет";
     License => "GPL-3.0 licence", "Лицензия GPL-3.0";
-    WordLyrics => "Word-by-word lyrics", "Текст по словам";
-    FckCensor => "FckCensor", "FckCensor";
-    PlayOnLaunch => "Play on launch", "Играть при запуске";
-    FckCensorNote => "Loads original uncensored versions when available", "Подставляет оригиналы без цензуры, если они есть";
+    WordLyrics => "Word-by-word highlight", "Подсветка по словам";
+    FckCensor => "Uncensored originals", "Оригиналы без цензуры";
+    PlayOnLaunch => "Autoplay on launch", "Автовоспроизведение";
+    FckCensorNote => "Replaces censored tracks with originals when available", "Подставляет оригиналы вместо цензурных версий";
     FkCensorNoCredits => "This track comes from FckCensor, so Yandex Music has no credits for it. Only the artist, album and length are shown.", "Этот трек загружен из FckCensor, поэтому в Яндекс Музыке нет его карточки. Показаны только исполнитель, альбом и длительность.";
     SetHistory => "History", "История";
     SearchHistory => "Search history", "История поиска";
     ClearShort => "Clear", "Очистить";
-    ClearQueue => "Clear queue", "Очистить очередь";
+    ClearQueue => "Clear", "Очистить";
     HistoryEmpty => "Empty", "Пусто";
     HistoryCleared => "History cleared", "История очищена";
     IdHidden => "Hover to reveal login", "Наведите, чтобы увидеть логин";
-    SetSound => "Sound", "Звук";
+    SetSound => "Playback", "Воспроизведение";
     SetPlayerScreen => "Full screen", "Экран плеера";
     LyricsFont => "Font", "Шрифт";
     Autostart => "Open at login", "Запуск с системой";
@@ -505,7 +487,7 @@ strings! {
     BdPick => "Choose", "Выбрать";
     BdChange => "Replace", "Заменить";
     BdRemove => "Remove", "Убрать";
-    BdPicture => "Your picture", "Своя картинка";
+    BdPicture => "Background image", "Фоновое изображение";
     LyricFace => "Font", "Шрифт";
     BdImages => "Images", "Изображения";
     BdFailed => "Couldn't open this image. Try another PNG or JPG file.", "Не удалось открыть картинку. Попробуйте другой файл PNG или JPG.";
@@ -518,7 +500,7 @@ strings! {
     BdPixels => "Pixels", "Пиксели";
     BdHalftone => "Halftone", "Растр";
     BdLines => "Scanlines", "Строки";
-    Storage => "Storage", "Хранилище";
+    Storage => "Storage & cache", "Память и кэш";
     DeleteContent => "Clear", "Очистить";
     ContentDeleted => "Cache and downloads cleared", "Кэш и загрузки очищены";
     StorageUsed => "Used on disk", "Занято на диске";
@@ -541,6 +523,13 @@ strings! {
     ScLike => "Like", "Нравится";
     ScMute => "Mute", "Без звука";
     ScNowPlaying => "Now playing screen", "Экран плеера";
+    SleepTimer => "Sleep timer", "Таймер сна";
+    SleepOff => "Off", "Выключен";
+    SleepEndOfTrack => "End of track", "В конце трека";
+    SleepMinShort => "min", "мин";
+    SleepSet => "Sleep timer set", "Таймер сна включён";
+    SleepCleared => "Sleep timer off", "Таймер сна отключён";
+    SleepPaused => "Paused by sleep timer", "Пауза по таймеру сна";
     ScSearch => "Search", "Поиск";
     ScBack => "Back, or close a panel", "Назад или закрыть панель";
     Links => "Links", "Ссылки";
@@ -551,7 +540,7 @@ strings! {
     OpenLogs => "Open folder", "Открыть папку";
     LogsCleared => "Logs cleared", "Логи очищены";
     LyricsBy => "Lyrics by lrc.red", "Текст: lrc.red";
-    SearchTrack => "Search track", "Поиск трека";
+    SearchTrack => "Search", "Поиск";
     UploadTrack => "Upload track", "Загрузить трек";
     AudioFiles => "Audio files", "Аудиофайлы";
     TrackUploaded => "Track added to the playlist", "Трек добавлен в плейлист";
@@ -568,7 +557,7 @@ strings! {
     QualitySaverDesc => "64 kbps", "64 кбит/с";
     QualityBalancedDesc => "192 kbps", "192 кбит/с";
     QualityBestDesc => "FLAC or 320 kbps", "FLAC или 320 кбит/с";
-    WaveformBars => "Waveform bars", "Полоски прогресса";
+    WaveformBars => "Progress waveform", "Анимация прогресса";
     FavoriteArtists => "Favorite artists", "Любимые исполнители";
     MyPlaylists => "My playlists", "Мои плейлисты";
     PlaylistsCreated => "Created by you", "Вы собрали";

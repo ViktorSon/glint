@@ -24,30 +24,67 @@ impl State {
     pub(crate) fn tick_menu(&mut self, dt: f32) -> bool {
         let instant = self.settings.reduce_motion;
         let np_target = self.np_open && self.current().is_some();
-        let bar_target = self.session != super::Session::LoggedOut && self.current().is_some() && self.page != super::Page::Home;
-        let sheet_drag_moved = if !self.sheet_dragging {
+        let bar_target = self.session != super::Session::LoggedOut && self.bar_active() && self.page != super::Page::Home;
+        let settle_zero = |pop: &mut Pop, dragging: bool, response: f32, zeta: f32| -> bool {
+            if dragging {
+                return false;
+            }
             if instant {
-                let had = self.sheet_drag.t != 0.0 || self.sheet_drag.v != 0.0;
+                let had = pop.t != 0.0 || pop.v != 0.0;
                 if had {
-                    self.sheet_drag = Pop::default();
+                    *pop = Pop::default();
                 }
                 had
             } else {
-                self.sheet_drag.settle(0.0, 0.42, 0.86, dt)
+                pop.settle(0.0, response, zeta, dt)
             }
-        } else {
-            false
         };
+        let sheet_drag_moved = settle_zero(&mut self.sheet_drag, self.sheet_dragging, 0.42, 0.86);
+        let home_swipe_moved = settle_zero(&mut self.home_swipe, self.home_swiping, 0.34, 0.74);
+        let mbar_swipe_moved = settle_zero(&mut self.mbar_swipe, self.mbar_swiping, 0.34, 0.74);
+        let np_swipe_moved = settle_zero(&mut self.np_swipe, self.np_swiping, 0.34, 0.74);
+        let cover_target = if self.player.playing { 1.0 } else { 0.90 };
+        let cover_scale_moved = if instant {
+            let diff = (self.cover_scale.t - cover_target).abs() > 0.0005 || self.cover_scale.v != 0.0;
+            if diff {
+                self.cover_scale = Pop { t: cover_target, v: 0.0 };
+            }
+            diff
+        } else {
+            self.cover_scale.settle(cover_target, 0.34, 0.82, dt)
+        };
+        let island_active = !self.toasts.is_empty()
+            || self.download_activity.is_some_and(|a| a.active > 0 || self.now - a.changed_at <= 3.8);
+        let island_target = if island_active { 1.0 } else { 0.0 };
+        let island_moved = if instant {
+            let diff = (self.island_pop.t - island_target).abs() > 0.0005 || self.island_pop.v != 0.0;
+            if diff {
+                self.island_pop = Pop { t: island_target, v: 0.0 };
+            }
+            diff
+        } else if island_active {
+            self.island_pop.settle(1.0, 0.44, 0.72, dt)
+        } else {
+            self.island_pop.settle(0.0, 0.28, 0.90, dt)
+        };
+        if !island_active && self.island_pop.t <= 0.002 && self.island_pop.v.abs() <= 0.002 && self.island_last.is_some() {
+            self.island_last = None;
+        }
         let mut changed = self.menu.step(self.menu_open, dt, instant)
             | self.tmenu.step(self.tmenu_open, dt, instant)
             | self.vol.step(self.vol_open, dt, instant)
-            | self.np.glide(np_target, dt, instant)
+            | if self.np_dragging { false } else { self.np.glide(np_target, dt, instant) }
             | self.pop.step(self.popover_open, dt, instant)
             | self.sheet_pop.morph(self.sheet_open, dt, instant)
             | self.settings_pop.step(self.settings_open, dt, instant)
             | self.bar_pop.step(bar_target, dt, instant)
             | self.page_pop.nav(dt, instant)
-            | sheet_drag_moved;
+            | sheet_drag_moved
+            | home_swipe_moved
+            | mbar_swipe_moved
+            | np_swipe_moved
+            | cover_scale_moved
+            | island_moved;
         if !self.sheet_open && self.sheet_pop.t == 0.0 && self.sheet_pop.v == 0.0 && self.sheet.is_some() {
             self.sheet = None;
             changed = true;
@@ -68,18 +105,25 @@ impl State {
         self.settings_open || self.settings_pop.t > 0.001 || self.settings_pop.v != 0.0
     }
 
+    /// Whether the bottom player dock bar should be up (a track is loaded or a wave is starting).
+    pub fn bar_active(&self) -> bool {
+        self.current().is_some() || (self.player.wave_fetching && self.wave_label.is_some())
+    }
+
     /// Whether the bottom player dock bar is visible (mounted or still sliding out).
     pub fn bar_visible(&self) -> bool {
-        let want = self.session != super::Session::LoggedOut && self.current().is_some() && self.page != super::Page::Home;
-        want || (self.current().is_some() && (self.bar_pop.t > 0.001 || self.bar_pop.v != 0.0))
+        let active = self.bar_active();
+        let want = self.session != super::Session::LoggedOut && active && self.page != super::Page::Home;
+        want || (active && (self.bar_pop.t > 0.001 || self.bar_pop.v != 0.0))
     }
 
     /// Whether any menu, sheet, modal, bar, or overlay spring is still animating.
     pub fn menu_moving(&self) -> bool {
-        let bar_target = self.session != super::Session::LoggedOut && self.current().is_some() && self.page != super::Page::Home;
+        let bar_target = self.session != super::Session::LoggedOut && self.bar_active() && self.page != super::Page::Home;
         self.menu.moving(self.menu_open)
             || self.tmenu.moving(self.tmenu_open)
             || self.vol.moving(self.vol_open)
+            || self.np_dragging
             || self.np.moving(self.np_open && self.current().is_some())
             || self.pop.moving(self.popover_open)
             || self.sheet_pop.moving(self.sheet_open)
@@ -87,6 +131,13 @@ impl State {
             || self.bar_pop.moving(bar_target)
             || self.page_pop.moving(true)
             || (!self.sheet_dragging && (self.sheet_drag.t != 0.0 || self.sheet_drag.v != 0.0))
+            || (!self.home_swiping && (self.home_swipe.t != 0.0 || self.home_swipe.v != 0.0))
+            || (!self.mbar_swiping && (self.mbar_swipe.t != 0.0 || self.mbar_swipe.v != 0.0))
+            || (!self.np_swiping && (self.np_swipe.t != 0.0 || self.np_swipe.v != 0.0))
+            || (self.cover_scale.t - if self.player.playing { 1.0 } else { 0.90 }).abs() > 0.0005
+            || self.cover_scale.v.abs() > 0.001
+            || (self.island_pop.t - if !self.toasts.is_empty() || self.download_activity.is_some_and(|a| a.active > 0 || self.now - a.changed_at <= 3.8) { 1.0 } else { 0.0 }).abs() > 0.0005
+            || self.island_pop.v.abs() > 0.001
             || !self.ripples.is_empty()
             || (self.wave_arc - self.wave_arc_to).abs() > 0.0005
             || self.wave_arc_vel.abs() > 0.002
@@ -158,7 +209,7 @@ impl State {
 
     /// Opens a popover anchored to `p.anchor()`, or toggles it closed if the same anchor is active.
     pub fn open_popover(&mut self, p: Popover) {
-        let again = self.popover_open && self.popover.as_ref().is_some_and(|q| q.anchor() == p.anchor());
+        let again = self.popover_open && self.popover.as_ref().is_some_and(|q| std::mem::discriminant(q) == std::mem::discriminant(&p) && q.anchor() == p.anchor());
         self.menu_open = false;
         self.tmenu_open = false;
         self.close_volume();

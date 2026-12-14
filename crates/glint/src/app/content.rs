@@ -110,7 +110,6 @@ impl State {
                 if !offline.is_empty() {
                     s.liked = offline.iter().map(|t| t.id.clone()).collect();
                     s.library.tracks = Load::Ready(offline);
-                    s.toast(s.tr(S::Offline));
                 } else {
                     s.library.tracks = Load::Failed(e.to_string());
                 }
@@ -125,6 +124,31 @@ impl State {
             });
         }
         self.preload_library();
+        self.backfill_offline_art();
+    }
+
+    /// Retries loading whichever page the user is currently viewing (detail, search, library tab,
+    /// or home/explore), instead of only reloading Home + Liked.
+    pub fn retry_current_page(&mut self) {
+        match self.page.clone() {
+            Page::Album(id) => self.open_album(&id),
+            Page::Artist(id) => self.open_artist(&id),
+            Page::Playlist(uid, kind) => self.open_playlist(uid, kind),
+            Page::Search => {
+                let q = self.search.query.clone();
+                if !q.is_empty() {
+                    self.run_search(q);
+                } else {
+                    self.reload_content();
+                }
+            }
+            Page::Library => {
+                self.reload_content();
+                let tab = self.library.tab;
+                self.load_library_tab(tab);
+            }
+            _ => self.reload_content(),
+        }
     }
 
     /// Fetches fresh personalized My Waves for the Home arc wheel (`/wheel/new`).
@@ -273,17 +297,24 @@ impl State {
 
     pub fn load_library_tab(&mut self, tab: LibTab) {
         if self.library.tab != tab {
+            let prev = self.library.tab;
             let dir = if tab == LibTab::Overview {
                 -1.0
-            } else if self.library.tab == LibTab::Overview {
+            } else if prev == LibTab::Overview {
                 1.0
             } else {
                 0.0
             };
+            self.save_scroll_key(prev.scroll_key());
             self.art.bump_page();
             self.art_trim_at = Some(self.now + 1.2);
             self.library.filter.clear();
-            self.reset_scroll_key("library");
+            self.library.search_open = false;
+            if tab == LibTab::Overview {
+                self.restore_scroll_key(tab.scroll_key());
+            } else {
+                self.reset_scroll_key(tab.scroll_key());
+            }
             if self.page == Page::Library {
                 self.kick_page_transition(dir);
             }
@@ -363,29 +394,34 @@ impl State {
             .collect()
     }
 
-    /// Ensures the cached virtual-list slice of downloaded tracks matches the current filter query
-    /// and returns its length (O(1) on cache hit).
+    /// Ensures the cached virtual-list slice of downloaded tracks matches the current query,
+    /// genre/mood filter, and sort order, returning its length (O(1) on cache hit).
     pub fn ensure_downloaded_shown(&self) -> usize {
-        let q = if self.library.tab == LibTab::Downloads { self.library.filter.text.trim().to_owned() } else { String::new() };
-        let key = (self.download_order.len(), self.downloaded_tracks.len(), q.clone());
+        let active_dl = (self.page == Page::Library && self.library.tab == LibTab::Downloads) || self.page == Page::Downloads;
+        let q = if active_dl { self.library.filter.text.trim().to_owned() } else { String::new() };
+        let flt = if active_dl { self.library.dl_track_filter.clone() } else { String::new() };
+        let sort = if active_dl { self.library.dl_sort } else { super::TrackSort::Original };
+        let key = (self.download_order.len(), self.downloaded_tracks.len(), q.clone(), flt.clone(), sort);
         let mut cached_key = self.library.downloaded_key.borrow_mut();
         let mut cached = self.library.downloaded_shown.borrow_mut();
         if *cached_key != key {
             let all = self.downloaded_list();
-            *cached = if q.is_empty() {
-                all
+            let mut indices: Vec<usize> = if q.is_empty() {
+                (0..all.len()).collect()
             } else {
                 match crate::find::Query::new(&q) {
-                    None => all,
+                    None => (0..all.len()).collect(),
                     Some(qr) => crate::find::best(all.iter().map(|t| {
                         let f = crate::ui::kit::track_fields(t);
                         qr.tier(&f.iter().map(String::as_str).collect::<Vec<_>>())
-                    }))
-                    .into_iter()
-                    .filter_map(|i| all.get(i).cloned())
-                    .collect(),
+                    })),
                 }
             };
+            if !flt.is_empty() {
+                indices.retain(|&i| crate::ui::pages::track_matches_filter(&all[i], &flt));
+            }
+            sort.sort_indices(&all, &mut indices);
+            *cached = indices.into_iter().filter_map(|i| all.get(i).cloned()).collect();
             *cached_key = key;
         }
         cached.len()
@@ -438,7 +474,7 @@ impl State {
             self.library.top_artists = Load::Loading;
         }
         let b4 = b.clone();
-        self.job(async move { b4.top_artists(15).await }, |s, _, res| match res {
+        self.job(async move { b4.top_artists(20).await }, |s, _, res| match res {
             Ok(v) => {
                 s.library.top_artists = Load::Ready(v);
                 s.save_library_snapshot();
@@ -649,7 +685,7 @@ impl State {
         if tracks.is_empty() {
             return;
         }
-        self.play_queue(tracks, 0, Source::Manual);
+        self.play_queue_skip_disliked(tracks, 0, Source::Manual);
         self.playing_from = Some(PlayingFrom { wave: false, kind, name: FromName::Text(name), page: Some(page) });
     }
 
@@ -670,7 +706,16 @@ impl State {
     pub fn show_all_artist_tracks(&mut self, all: bool) {
         let Some(Page::Artist(id)) = self.detail.page.clone() else { return };
         if self.detail.showing_all != all {
-            self.kick_page_transition(if all { 1.0 } else { -1.0 });
+            let base = format!("artist-{id}");
+            let all_key = format!("{base}-all");
+            if all {
+                self.save_scroll_key(&base);
+                self.reset_scroll_key(&all_key);
+                self.kick_page_transition(1.0);
+            } else {
+                self.restore_scroll_key(&base);
+                self.kick_page_transition(-1.0);
+            }
         }
         self.detail.showing_all = all;
         if !all {
@@ -704,5 +749,52 @@ impl State {
                 }
             }
         });
+    }
+
+    /// Fetches all tracks of `artist_id` in popularity order in the background and appends any
+    /// remaining tracks onto the active playback queue if the user is still listening to this artist.
+    pub fn extend_artist_queue_with_all(&mut self, artist_id: String) {
+        if let Load::Ready(all) = &self.detail.all_tracks {
+            let extra = all.clone();
+            self.append_unique_artist_tracks(&artist_id, extra);
+            return;
+        }
+        if self.detail.all_tracks.is_loading() {
+            return;
+        }
+        self.detail.all_tracks = Load::Loading;
+        let (b, generation, fc, fc_on) = (self.backend.clone(), self.detail.generation, self.fkcensor.clone(), self.settings.fkcensor);
+        let aid = artist_id.clone();
+        self.job(async move { b.artist_tracks(&aid, &fc, fc_on).await }, move |s, _, res| {
+            if let Ok(v) = res {
+                if s.detail.generation == generation {
+                    if s.detail.showing_all {
+                        s.detail.tracks = v.clone();
+                        s.detail_tracks_changed();
+                    }
+                    s.detail.all_tracks = Load::Ready(v.clone());
+                }
+                s.append_unique_artist_tracks(&artist_id, v);
+            } else if s.detail.generation == generation {
+                s.detail.all_tracks = Load::Idle;
+            }
+        });
+    }
+
+    fn append_unique_artist_tracks(&mut self, artist_id: &str, all: Vec<Track>) {
+        let same_artist = self
+            .playing_from
+            .as_ref()
+            .and_then(|pf| pf.page.as_ref())
+            .is_some_and(|p| matches!(p, Page::Artist(id) if id == artist_id));
+        if !same_artist {
+            return;
+        }
+        let existing: std::collections::HashSet<String> = self.player.queue.iter().map(|t| t.id.clone()).collect();
+        for t in all {
+            if !existing.contains(&t.id) {
+                self.player.queue.push(t);
+            }
+        }
     }
 }

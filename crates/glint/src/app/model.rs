@@ -6,7 +6,7 @@ use rune::{Live, LiveText, PopupAnchor, TextEdit};
 use ym_api::{Album, Artist, Lyrics, Playlist, Track};
 use ym_audio::{Engine, EqSettings};
 
-use super::types::{AlbumSort, ArtistSort, DiscKind, DislikeTab, LibTab, Load, Page, PinnedItem, PlaylistSort, PlaylistTab, TrackSort};
+use super::types::{AlbumSort, ArtistSort, DiscKind, DislikeTab, DownloadManagerTab, LibTab, Load, Page, PinnedItem, PlaylistSort, PlaylistTab, TrackSort};
 use crate::i18n::{Lang, S};
 use crate::store::Repeat;
 
@@ -90,7 +90,9 @@ pub struct Library {
     pub tab: LibTab,
     pub playlist_tab: PlaylistTab,
     pub dislike_tab: DislikeTab,
+    pub dl_manager_tab: DownloadManagerTab,
     pub sort: TrackSort,
+    pub dl_sort: TrackSort,
     pub playlist_sort: PlaylistSort,
     pub album_sort: AlbumSort,
     pub album_kind: DiscKind,
@@ -98,13 +100,15 @@ pub struct Library {
     /// Collection search query, active genre/mood chip (`""` = all), and cached matching/sorted
     /// indices for liked tracks.
     pub filter: TextEdit,
+    pub search_open: bool,
     pub track_filter: String,
+    pub dl_track_filter: String,
     pub shown: RefCell<Vec<usize>>,
     /// Cache key for `shown`: trimmed query, genre/mood chip, active sort, track slice pointer, and length.
     pub shown_key: RefCell<(String, String, TrackSort, usize, usize)>,
     /// Cached filtered/ordered downloaded tracks for O(1) virtualized row indexing.
     pub downloaded_shown: RefCell<Vec<Track>>,
-    pub downloaded_key: RefCell<(usize, usize, String)>,
+    pub downloaded_key: RefCell<(usize, usize, String, String, TrackSort)>,
     pub tracks: Load<Vec<Track>>,
     pub playlists: Load<Vec<Playlist>>,
     pub liked_playlists: Load<Vec<Playlist>>,
@@ -126,9 +130,18 @@ pub enum Source {
     Wave { preset: String, batch: Option<String>, session: Option<String>, round: u64 },
 }
 
+pub struct PendingLoad {
+    pub token: u64,
+    pub data: ym_audio::AudioData,
+    pub hint: ym_audio::LoadHint,
+    pub start: std::time::Duration,
+}
+
 pub struct Player {
     pub engine: Option<Engine>,
+    pub engine_init: bool,
     pub engine_failed: bool,
+    pub pending_load: Option<PendingLoad>,
     pub queue: Vec<Track>,
     pub original: Vec<Track>,
     pub index: Option<usize>,
@@ -252,8 +265,6 @@ pub enum Popover {
     Stage { anchor: String },
     /// Actions for a cover in the pinned-items rail.
     Pinned { item: PinnedItem, anchor: String },
-    /// Download queue and completed/failed items.
-    Downloads { anchor: String },
     /// Actions for the liked tracks collection.
     Liked { anchor: String },
     /// Equalizer presets, from Settings.
@@ -266,6 +277,8 @@ pub enum Popover {
     DiscSort { anchor: String },
     /// Available app update summary and install action from the title bar icon.
     Update { anchor: String },
+    /// Sleep timer duration picker.
+    SleepTimer { anchor: String },
 }
 
 /// One wave option in a wave card popover.
@@ -285,13 +298,13 @@ impl Popover {
             | Popover::Quality { anchor }
             | Popover::Stage { anchor }
             | Popover::Pinned { anchor, .. }
-            | Popover::Downloads { anchor }
             | Popover::Liked { anchor }
             | Popover::EqPreset { anchor }
             | Popover::TrackSort { anchor }
             | Popover::LibSort { anchor }
             | Popover::DiscSort { anchor }
-            | Popover::Update { anchor } => anchor,
+            | Popover::Update { anchor }
+            | Popover::SleepTimer { anchor } => anchor,
         }
     }
 }

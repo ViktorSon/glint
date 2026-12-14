@@ -153,6 +153,7 @@ impl State {
     }
 
     pub fn toggle_like(&mut self, track: &Track) {
+        crate::haptic::light();
         let like = !self.liked.contains(&track.id);
         self.set_like(track, like);
     }
@@ -225,6 +226,8 @@ impl State {
         self.toast(text);
         if self.current().is_some_and(|c| c.same_track(track)) {
             self.skip_current();
+        } else {
+            self.invalidate_next();
         }
     }
 }

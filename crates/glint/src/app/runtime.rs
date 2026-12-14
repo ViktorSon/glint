@@ -16,6 +16,40 @@ impl State {
         self.resized_at.get() + 0.12 - self.now
     }
 
+    /// Updates cached OS network reachability (Wi-Fi, cellular, offline) from RUNE.
+    pub fn on_network_change(&mut self, status: rune::NetworkStatus) {
+        let was_online = self.network.online;
+        self.network = status;
+        if !was_online && status.online {
+            self.retry_current_page();
+            self.backfill_offline_art();
+            let msg = match self.lang {
+                Lang::Ru => "Сеть восстановлена",
+                Lang::En => "Back online",
+            };
+            self.toast(msg);
+        }
+    }
+
+    /// Releases off-screen decoded art and backdrop caches when the OS signals memory pressure
+    /// (for example Android `onTrimMemory`).
+    pub fn trim_memory_pressure(&mut self, tx: &mut Tx) {
+        let mut keep = Vec::with_capacity(2);
+        if let Some(tpl) = self.current().and_then(|t| t.cover_template()) {
+            if let Some(md) = State::cover_key(Some(tpl)) {
+                keep.push(md);
+            }
+            if let Some(lg) = State::cover_key_px(Some(tpl), crate::art::COVER_LG) {
+                keep.push(lg);
+            }
+        }
+        let refs: Vec<&str> = keep.iter().map(String::as_str).collect();
+        let _ = self.art.trim_offscreen(&refs);
+        crate::ui::blobs::clear_cache();
+        tx.request_cold_trim();
+        self.log_mem("memory-warning");
+    }
+
     pub fn is_resizing(&self) -> bool {
         self.resize_settles_in() > 0.0
     }
@@ -113,44 +147,54 @@ impl State {
         }
     }
 
+    pub fn set_sleep_minutes(&mut self, mins: u32) {
+        self.sleep_end_of_track = false;
+        self.sleep_until = Some(self.now + f64::from(mins) * 60.0);
+        crate::haptic::light();
+        let text = format!("{}: {} {}", self.tr(S::SleepSet), mins, self.tr(S::SleepMinShort));
+        self.toast(text);
+    }
+
+    pub fn set_sleep_end_of_track(&mut self) {
+        self.sleep_until = None;
+        self.sleep_end_of_track = true;
+        crate::haptic::light();
+        let text = format!("{}: {}", self.tr(S::SleepSet), self.tr(S::SleepEndOfTrack));
+        self.toast(text);
+    }
+
+    pub fn clear_sleep_timer(&mut self) {
+        self.sleep_until = None;
+        self.sleep_end_of_track = false;
+        crate::haptic::light();
+        let text = self.tr(S::SleepCleared);
+        self.toast(text);
+    }
+
+    pub fn sleep_timer_active(&self) -> bool {
+        self.sleep_end_of_track || self.sleep_until.is_some()
+    }
+
+    pub fn sleep_remaining_mins(&self) -> Option<u32> {
+        let until = self.sleep_until?;
+        let left = (until - self.now).max(0.0);
+        Some(((left / 60.0).ceil() as u32).max(1))
+    }
+
     pub fn toast(&mut self, text: impl Into<String>) {
         self.toast_seq += 1;
-        let t = Toast { id: self.toast_seq, text: text.into(), born: self.now, error: false };
+        let text = text.into();
+        self.island_last = Some((text.clone(), false));
+        let t = Toast { id: self.toast_seq, text, born: self.now, error: false };
         self.toasts.push(t);
         if self.toasts.len() > 3 {
             self.toasts.remove(0);
         }
     }
 
-    /// Triggers a soft blurred click-glow ripple bound to the topmost button at the pointer position.
-    pub fn trigger_ripple(&mut self, key: &str, btn: rune::PointerButton, p: rune::PointerEvent, solid: bool) {
-        if self.headless || btn != rune::PointerButton::Primary {
-            return;
-        }
-        if p.w < 4.0 || p.h < 4.0 || p.x < 0.0 || p.y < 0.0 || p.x > p.w || p.y > p.h {
-            return;
-        }
-        let pt = [p.window_x, p.window_y];
-        if let Some((at, prev)) = self.last_ripple_press
-            && (self.now - at).abs() < 1e-4
-            && (prev[0] - pt[0]).abs() < 0.5
-            && (prev[1] - pt[1]).abs() < 0.5
-        {
-            return;
-        }
-        self.last_ripple_press = Some((self.now, pt));
-        self.ripple_seq += 1;
-        self.ripples.push(super::ClickRipple {
-            id: self.ripple_seq,
-            key: key.to_owned(),
-            origin: [(p.x / p.w).clamp(0.0, 1.0), (p.y / p.h).clamp(0.0, 1.0)],
-            born: self.now,
-            solid,
-        });
-        if self.ripples.len() > 6 {
-            self.ripples.remove(0);
-        }
-    }
+    /// Click-glow ripples are disabled across desktop and mobile.
+    #[allow(dead_code)]
+    pub fn trigger_ripple(&mut self, _key: &str, _btn: rune::PointerButton, _p: rune::PointerEvent, _solid: bool) {}
 
     /// Consumes a press on a floating surface (dock, title bar, volume card) so buttons hidden
     /// behind it do not emit a ripple when empty chrome space is clicked.
@@ -242,10 +286,16 @@ impl State {
         if matches!(self.backend, Backend::Fixture(_)) {
             return;
         }
+        // Connection / offline errors are surfaced by the page error state and topbar pill;
+        // showing a toast on top is redundant and obscures the page.
+        if matches!(e, ym_api::Error::Network(_)) || !self.network.online {
+            return;
+        }
         let text = net::describe(e, self.lang);
         self.toast(text);
         if let Some(t) = self.toasts.last_mut() {
             t.error = true;
+            self.island_last = Some((t.text.clone(), true));
         }
     }
 
@@ -356,7 +406,19 @@ impl State {
         }
     }
 
-    /// Whether custom GPU shaders are active right now (off when disabled in Settings).
+    /// True while the window is on screen and the system is awake.
+    pub fn active_screen(&self) -> bool {
+        self.headless || (self.window_visible && !self.system_sleeping)
+    }
+
+    /// Whether any visible surface actually reads live 32-band FFT / beat / tone analysis.
+    pub fn needs_audio_analysis(&self) -> bool {
+        if !self.active_screen() || !self.player.playing || self.player.loading || self.settings.reduce_motion {
+            return false;
+        }
+        self.np_open || self.np.t > 0.001 || self.page == Page::Home || self.page == Page::Explore || self.settings.stage.waveform
+    }
+
     /// Whether the Home butterflies should animate this frame.
     pub fn bugs_alive(&self) -> bool {
         self.page == Page::Home
@@ -364,6 +426,41 @@ impl State {
             && self.session != Session::LoggedOut
             && self.settings.butterflies
             && !self.settings.reduce_motion
+            && (self.headless || (self.window_visible && !self.system_sleeping && (self.player.playing || self.swarm.is_scared(self.now))))
+    }
+
+    /// Trims decoded covers not pinned or currently shown, plus idle blob cache and working set.
+    pub fn trim_offscreen_covers(&mut self) {
+        let mut keep = Vec::with_capacity(2 + self.pinned_items.len());
+        if let Some(tpl) = self.current().and_then(|t| t.cover_template()) {
+            if let Some(card) = State::cover_key(Some(tpl)) {
+                keep.push(card);
+            }
+            if self.np_open
+                && let Some(lg) = State::cover_key_px(Some(tpl), crate::art::COVER_LG)
+            {
+                keep.push(lg);
+            }
+        }
+        for item in &self.pinned_items {
+            if let Some(sm) = State::cover_key_px(item.cover.as_deref(), crate::art::COVER_SM) {
+                keep.push(sm);
+            }
+        }
+        let refs: Vec<&str> = keep.iter().map(String::as_str).collect();
+        let evicted = self.art.trim_offscreen(&refs);
+        if evicted {
+            self.art_evict_gen = self.art_evict_gen.wrapping_add(1);
+        }
+        if self.page != Page::Home || self.np_open {
+            crate::ui::blobs::clear_cache();
+        }
+        if evicted && self.now - self.ws_trimmed_at >= 18.0 {
+            crate::diag_log::trim_working_set();
+            self.ws_trimmed_at = self.now;
+        }
+        self.art_trim_at = None;
+        self.art_trimmed_at = self.now;
     }
 
     /// Advances all per-frame state. Returns true when the view needs a rebuild.
@@ -391,6 +488,17 @@ impl State {
             }
         }
         changed |= self.tick_menu(anim_dt);
+        if let Some(until) = self.sleep_until
+            && self.now >= until
+        {
+            self.sleep_until = None;
+            if self.player.playing {
+                self.toggle_pause();
+            }
+            let text = self.tr(S::SleepPaused);
+            self.toast(text);
+            changed = true;
+        }
         let arc_diff = self.wave_arc_to - self.wave_arc;
         if arc_diff.abs() > 0.0005 || self.wave_arc_vel.abs() > 0.002 {
             if self.settings.reduce_motion {
@@ -414,8 +522,14 @@ impl State {
                         let shift = (self.wave_arc / count).floor() * count;
                         self.wave_arc -= shift;
                         self.wave_arc_to -= shift;
+                        self.wave_arc_last_slot = self.wave_arc.round() as i32;
                     }
                 }
+            }
+            let cur_slot = self.wave_arc.round() as i32;
+            if cur_slot != self.wave_arc_last_slot {
+                self.wave_arc_last_slot = cur_slot;
+                crate::haptic::tick();
             }
             changed = true;
         }
@@ -487,46 +601,11 @@ impl State {
             self.ws_trimmed_at = self.now;
             self.log_mem("startup:trim");
         }
-        // Evict offscreen covers promptly once animations settle (mounted covers are never touched
-        // so visible rows never flash). Only keep the active track's 600px cover while Now Playing
-        // is actually open; never call `trim_working_set` mid-transition.
-        let keep_covers = || -> Vec<String> {
-            let mut v = Vec::with_capacity(2 + self.pinned_items.len());
-            if let Some(tpl) = self.current().and_then(|t| t.cover_template()) {
-                if let Some(card) = State::cover_key(Some(tpl)) {
-                    v.push(card);
-                }
-                if self.np_open
-                    && let Some(lg) = State::cover_key_px(Some(tpl), crate::art::COVER_LG)
-                {
-                    v.push(lg);
-                }
-            }
-            for item in &self.pinned_items {
-                if let Some(sm) = State::cover_key_px(item.cover.as_deref(), crate::art::COVER_SM) {
-                    v.push(sm);
-                }
-            }
-            v
-        };
+        // Evict offscreen covers promptly once navigation settles; periodic active trimming runs
+        // through RUNE's `App::on_active_trim` / `App::on_rest`.
         let due_nav_trim = self.art_trim_at.is_some_and(|at| self.now >= at);
-        let due_periodic_trim = self.now - self.art_trimmed_at >= 8.0;
-        if !self.menu_moving() && !self.is_resizing() && (due_nav_trim || due_periodic_trim) {
-            let keep = keep_covers();
-            let refs: Vec<&str> = keep.iter().map(String::as_str).collect();
-            let evicted = self.art.trim_offscreen(&refs);
-            if evicted {
-                self.art_evict_gen = self.art_evict_gen.wrapping_add(1);
-            }
-            if self.page != Page::Home || self.np_open {
-                crate::ui::blobs::clear_cache();
-            }
-            if evicted && self.now - self.ws_trimmed_at >= 18.0 {
-                crate::diag_log::trim_working_set();
-                self.ws_trimmed_at = self.now;
-            }
-            self.art_trim_at = None;
-            self.art_trimmed_at = self.now;
+        if !self.menu_moving() && !self.is_resizing() && due_nav_trim {
+            self.trim_offscreen_covers();
         }
         changed
     }

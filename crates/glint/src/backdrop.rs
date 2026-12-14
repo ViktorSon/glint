@@ -86,13 +86,13 @@ impl State {
     /// Asks for a picture and, when one is chosen, copies it in and shows it.
     pub fn pick_backdrop(&mut self, tx: &mut rune::Tx) {
         let options = rune::FileDialogOptions { title: self.tr(S::BdPick).to_owned(), ..Default::default() }.filter(self.tr(S::BdImages), &["jpg", "jpeg", "png", "webp"]);
-        tx.open_file(options, |s: &mut State, result, _tx| {
-            let Ok(Some(path)) = result else { return };
+        tx.pick_file(options, |s: &mut State, result, _tx| {
+            let Ok(Some(handle)) = result else { return };
             let Some(dest) = s.store.backdrop_file() else { return };
             s.job(
                 async move {
                     tokio::task::spawn_blocking(move || {
-                        let bytes = std::fs::read(&path).ok()?;
+                        let bytes = handle.read_bytes().ok()?;
                         build(&bytes)?;
                         std::fs::write(&dest, &bytes).ok()
                     })

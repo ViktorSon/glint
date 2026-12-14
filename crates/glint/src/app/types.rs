@@ -12,6 +12,7 @@ pub enum Page {
     Explore,
     Search,
     Library,
+    Downloads,
     Album(String),
     Playlist(i64, i64),
     Artist(String),
@@ -60,6 +61,7 @@ impl Page {
             Page::Explore => "explore".into(),
             Page::Search => "search".into(),
             Page::Library => "library".into(),
+            Page::Downloads => "downloads".into(),
             Page::Album(id) => format!("album-{id}"),
             Page::Playlist(u, k) => format!("playlist-{u}-{k}"),
             Page::Artist(id) => format!("artist-{id}"),
@@ -69,7 +71,7 @@ impl Page {
     /// Which rail item lights up.
     pub fn rail(&self) -> Page {
         match self {
-            Page::Album(_) | Page::Playlist(..) | Page::Artist(_) => Page::Library,
+            Page::Album(_) | Page::Playlist(..) | Page::Artist(_) | Page::Downloads => Page::Library,
             other => other.clone(),
         }
     }
@@ -158,6 +160,20 @@ pub enum LibTab {
     Dislikes,
 }
 
+impl LibTab {
+    pub const fn scroll_key(self) -> &'static str {
+        match self {
+            LibTab::Overview => "library-overview",
+            LibTab::Tracks => "library-tracks",
+            LibTab::Playlists => "library-playlists",
+            LibTab::Albums => "library-albums",
+            LibTab::Artists => "library-artists",
+            LibTab::Downloads => "library-downloads",
+            LibTab::Dislikes => "library-dislikes",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PlaylistTab {
     #[default]
@@ -170,6 +186,16 @@ pub enum DislikeTab {
     #[default]
     Tracks,
     Artists,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum DownloadManagerTab {
+    #[default]
+    Queue,
+    Albums,
+    Singles,
+    Artists,
+    Tracks,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

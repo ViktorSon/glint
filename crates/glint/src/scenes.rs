@@ -98,6 +98,8 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("sheet-page", sheet_page),
     ("sheet-artist", sheet_artist),
     ("artist-all", artist_all),
+    ("downloads", downloads),
+    ("downloads-queue", downloads_queue),
 ];
 
 /// A signed-in session on the fixtures, with everything the pages show already loaded.
@@ -593,11 +595,10 @@ fn lyrics_count_scatter(s: &mut State) {
 fn update_popover(s: &mut State) {
     home_ru(s);
     s.update_method = glint_update::Method::WindowsInstaller;
-    s.update = crate::update::Ui::Available(glint_update::Release {
-        version: "0.11.0".into(),
-        page_url: "https://github.com/orphytype/glint/releases/tag/v0.11.0".into(),
+    s.update = crate::update::Ui::Ready(glint_update::ReleaseInfo {
+        version: "0.15.0".into(),
+        page_url: "https://github.com/orphytype/glint/releases/tag/v0.15.0".into(),
         notes: "Audio quality gets a pill in the mini player and a picker for batch downloads.\n• The quality menu shows each tier with its bitrate.\n• Covers load at the size each view needs, with the large Now Playing cover showing the cached one first.".into(),
-        asset: Some(glint_update::Asset { name: "Glint-0.11.0-windows-x64-setup.exe".into(), url: String::new(), size: 12_000_000, sha256: String::new() }),
     });
     s.open_popover(crate::app::Popover::Update { anchor: "update-pill".into() });
     s.pop.t = 1.0;
@@ -748,11 +749,10 @@ fn settings_storage(s: &mut State) {
 fn settings_update(s: &mut State) {
     settings(s);
     s.update_method = glint_update::Method::WindowsInstaller;
-    s.update = crate::update::Ui::Available(glint_update::Release {
-        version: "0.11.0".into(),
-        page_url: "https://github.com/orphytype/glint/releases/tag/v0.11.0".into(),
+    s.update = crate::update::Ui::Ready(glint_update::ReleaseInfo {
+        version: "0.15.0".into(),
+        page_url: "https://github.com/orphytype/glint/releases/tag/v0.15.0".into(),
         notes: "Audio quality gets a pill in the mini player and a picker for batch downloads.\n• The quality menu shows each tier with its bitrate.".into(),
-        asset: Some(glint_update::Asset { name: "Glint-0.11.0-windows-x64-setup.exe".into(), url: String::new(), size: 12_000_000, sha256: String::new() }),
     });
 }
 
@@ -795,4 +795,30 @@ fn amber(s: &mut State) {
     home(s);
     s.settings.accent = 4;
     let _ = SearchTab::All;
+}
+
+fn downloads(s: &mut State) {
+    let c = signed_in(s);
+    s.lang = Lang::Ru;
+    for track in c.tracks.iter().take(24) {
+        let id = track.id.clone();
+        if s.downloads.insert(id.clone(), crate::app::DownloadState::Done).is_none() {
+            s.download_order.push(id.clone());
+        }
+        s.download_titles.insert(id.clone(), track.full_title());
+        s.downloaded_tracks.insert(id, track.clone());
+    }
+    s.library.dl_manager_tab = crate::app::DownloadManagerTab::Albums;
+    s.page = Page::Downloads;
+}
+
+fn downloads_queue(s: &mut State) {
+    downloads(s);
+    let ids: Vec<String> = s.download_order.iter().take(4).cloned().collect();
+    for (i, id) in ids.into_iter().enumerate() {
+        let st = if i < 3 { crate::app::DownloadState::Downloading } else { crate::app::DownloadState::Failed };
+        s.downloads.insert(id, st);
+    }
+    s.download_activity = Some(crate::app::DownloadActivity { total: 24, done: 20, active: 3, failed: 1, changed_at: s.now });
+    s.library.dl_manager_tab = crate::app::DownloadManagerTab::Queue;
 }

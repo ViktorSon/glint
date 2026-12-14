@@ -1,7 +1,11 @@
 //! Main page router: Home, Search, Library, and Album/Playlist/Artist detail views.
 
 mod detail;
+mod downloads;
 mod garden;
+pub(crate) use garden::mobile_source_pill;
+pub(crate) use library::track_matches_filter;
+pub use shared::take_hscroll_dirty;
 mod home;
 mod library;
 mod search;
@@ -20,6 +24,7 @@ pub fn page(s: &State, w: f32, h: f32) -> El {
         Page::Explore => home::explore(s, w),
         Page::Search => search::search(s, w),
         Page::Library => library::library(s, w),
+        Page::Downloads => downloads::downloads(s, w),
         Page::Album(_) | Page::Playlist(..) | Page::Artist(_) => detail::detail(s, w),
     }
 }

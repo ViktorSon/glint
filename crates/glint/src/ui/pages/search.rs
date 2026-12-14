@@ -13,7 +13,7 @@ use crate::theme as th;
 use crate::ui::shapes::Ill;
 use crate::ui::{
     icons,
-    kit::{self, GlowPress as _, Hover as _, ListSrc, ROW_H, label},
+    kit::{self, GlowPress as _, Hover as _, ListSrc, label},
 };
 
 const FIELD: TextStyle = TextStyle::new(15.0, 400.0).family(th::SANS).lh(20.0);
@@ -58,21 +58,22 @@ pub(super) fn search(s: &State, w: f32) -> El {
             s.focus_search = true;
         })
     });
-    let field = kit::search_field("search-field", SEARCH_H, input, clear).w_full();
-    let head = col().w_full().gap(8.0).child(kit::rise(kit::page_title(S::Search.get(lang), "").mt(8.0), 0)).child(kit::rise(field, 1));
-    let mut body = col().gap(20.0).child(head);
+    let mobile = kit::is_mobile();
+    let field = kit::search_field("search-field", if mobile { 42.0 } else { SEARCH_H }, input, clear).w_full();
+    let mut body = col().gap(if mobile { 16.0 } else { 20.0 }).mt(if mobile { 2.0 } else { 0.0 }).child(kit::rise(field, 0));
     if !has_text {
         if !s.settings.search_history.is_empty() {
-            body = body.child(kit::rise(history(s), 2));
+            body = body.child(kit::rise(history(s), 1));
         }
         if !s.listening_history.is_empty() {
             let count = s.listening_history.len().min(8);
+            let list = kit::bleed(track_list("sh-listening", count, ListSrc::History));
             body = body.child(kit::rise(
                 col()
-                    .gap(10.0)
+                    .gap(8.0)
                     .child(kit::heading("sh-listening-h", S::ListeningHistory.get(lang), Some(clear_link("sh-listening-clear", lang, |s: &mut State| s.clear_listening_history()))))
-                    .child(track_list("sh-listening", count, ListSrc::History)),
-                3,
+                    .child(list),
+                2,
             ));
         }
         if let Some(sugg) = suggestions(s, w) {
@@ -81,7 +82,9 @@ pub(super) fn search(s: &State, w: f32) -> El {
         return kit::scroll_page("search", body);
     }
 
-    let counts = s.search_view().map(|r| [None, Some(r.tracks.results.len()), Some(r.artists.results.len()), Some(r.albums.results.len()), Some(r.playlists.results.len())]);
+    // Always read tab counts from the unified `All` result (`s.search.results`), never from
+    // `search_view()` (which swaps to a single-kind response and zeroes out the other tabs).
+    let counts = s.search.results.get().map(|r| [None, Some(r.tracks.results.len()), Some(r.artists.results.len()), Some(r.albums.results.len()), Some(r.playlists.results.len())]);
     let tabs = SEARCH_TABS
         .iter()
         .enumerate()
@@ -93,7 +96,8 @@ pub(super) fn search(s: &State, w: f32) -> El {
         })
         .collect();
     let at = SEARCH_TABS.iter().position(|t| *t == s.search.tab).unwrap_or(0);
-    body = body.child(kit::rise(row().w_full().child(kit::tab_track("stabs", tabs, at)), 2));
+    let tab_row = kit::tab_strip("stabs", tabs, at);
+    body = body.child(kit::rise(tab_row, 2));
 
     let (cols, card) = fit(w, 144.0, GRID_GAP, 8);
     let card = card.min(196.0);
@@ -133,7 +137,7 @@ pub(super) fn search(s: &State, w: f32) -> El {
 fn results(s: &State, r: &SearchResult, tab: SearchTab, w: f32, cols: usize, card: f32) -> El {
     let lang = s.lang;
     let to = |tab: SearchTab| move |s: &mut State| s.set_search_tab(tab);
-    let mut tb = col().w_full().gap(32.0);
+    let mut tb = col().w_full().gap(24.0);
     match tab {
         SearchTab::All => {
             if let Some(top) = top_row(s, r, w) {
@@ -193,15 +197,15 @@ fn clear_link(key: &str, lang: Lang, on: impl Fn(&mut State) + 'static) -> El {
         .key(key)
         .role("button")
         .label(S::ClearHistory.get(lang))
-        .h(24.0)
-        .px(8.0)
-        .radius(12.0)
+        .h(26.0)
+        .px(10.0)
+        .radius(13.0)
         .items_center()
         .cursor(Cursor::Pointer)
-        .hov(th::veil(0.06))
-        .press(th::veil(0.10))
+        .hov(th::veil(0.07))
+        .press(th::veil(0.12))
         .on_press(on)
-        .child(label(S::ClearHistory.get(lang).to_owned(), th::SMALL, th::text3()))
+        .child(label(S::ClearHistory.get(lang).to_owned(), th::SMALL, th::text2()))
 }
 
 fn history(s: &State) -> El {
@@ -239,7 +243,6 @@ fn history(s: &State) -> El {
                 .cursor(Cursor::Pointer)
                 .glow_press(17.0)
                 .fill(th::glass_fill())
-                .border(1.0, th::glass_border())
                 .hov(th::glass_hover())
                 .hov_group()
                 .transition(kit::pop_in(0.92, 0.0, th::SOFT))
@@ -255,7 +258,7 @@ fn history(s: &State) -> El {
 
 fn suggestions(s: &State, w: f32) -> Option<El> {
     let Load::Ready(shelves) = &s.home else { return None };
-    let mut out = col().key("sugg").gap(32.0).mt(4.0).transition(Transition::none());
+    let mut out = col().key("sugg").gap(22.0).mt(2.0).transition(Transition::none());
     let mut any = false;
     for (n, kind) in [ShelfKind::Chart, ShelfKind::NewReleases].iter().enumerate() {
         if let Some((i, sh)) = shelves.iter().enumerate().find(|(_, sh)| sh.kind == *kind && !sh.items.is_empty()) {
@@ -280,7 +283,7 @@ fn top_row(s: &State, r: &SearchResult, _w: f32) -> Option<El> {
         out = out.child(col().w_full().gap(14.0).child(kit::heading("sr-best-h", S::TopResult.get(lang), None)).child(b));
     }
     if !tracks.is_empty() {
-        let more = (tracks.len() > TOP_ROWS).then(|| kit::more_link("sr-tracks-more", S::ShowAll.get(lang)).on_press(|s: &mut State| s.search.tab = SearchTab::Tracks));
+        let more = (tracks.len() > TOP_ROWS).then(|| kit::more_link("sr-tracks-more", S::ShowAll.get(lang)).on_press(|s: &mut State| s.set_search_tab(SearchTab::Tracks)));
         let rows = tracks.iter().take(TOP_ROWS).enumerate().map(|(i, t)| kit::track_row(s, t, i + 1, ListSrc::Search)).collect::<Vec<_>>();
         out = out.child(col().key("sr-top-tracks").w_full().gap(10.0).child(kit::list_heading("sr-tracks-h", S::Tracks.get(lang), more)).child(kit::bleed(col().gap(2.0).children(rows))));
     }
@@ -289,28 +292,30 @@ fn top_row(s: &State, r: &SearchResult, _w: f32) -> Option<El> {
 
 const BEST_COVER: f32 = 112.0;
 const BEST_PAD: f32 = 16.0;
-const BEST_R: f32 = 20.0;
+const BEST_R: f32 = 24.0;
 const BEST_PLAY: f32 = 48.0;
 
 fn search_skeleton(_w: f32) -> El {
-    let rows = (0..4)
-        .map(|i| {
-            row()
-                .key(format!("sr-bone-{i}"))
-                .w_full()
-                .h(ROW_H)
-                .px(kit::ROW_PAD)
-                .gap(12.0)
-                .items_center()
-                .child(el().w(kit::ROW_COVER).h(kit::ROW_COVER).radius(kit::ROW_COVER_R).fill(kit::bone_fill()))
-                .child(col().grow(1.0).gap(6.0).child(kit::text_bone(format!("sr-bone-t-{i}"), 16.0, 12.0, 220.0 - 20.0 * (i % 3) as f32)).child(kit::text_bone(
-                    format!("sr-bone-a-{i}"),
-                    14.0,
-                    10.0,
-                    130.0,
-                )))
-        })
-        .collect::<Vec<_>>();
+    let mobile = kit::is_mobile();
+    let tracks = kit::bleed(kit::track_bones("sr-bone-tracks", if mobile { 6 } else { 4 }, true));
+    if mobile {
+        let top = row()
+            .key("sr-bone-card")
+            .w_full()
+            .py(6.0)
+            .gap(14.0)
+            .items_center()
+            .child(el().w(68.0).h(68.0).radius(14.0).fill(kit::bone_fill()))
+            .child(
+                col()
+                    .grow(1.0)
+                    .gap(7.0)
+                    .child(kit::text_bone("sr-bone-s", 12.0, 9.0, 74.0))
+                    .child(kit::text_bone("sr-bone-h", 20.0, 15.0, 180.0))
+                    .child(kit::text_bone("sr-bone-a", 14.0, 10.0, 120.0)),
+            );
+        return el().key("sr-loading").w_full().child(col().w_full().gap(18.0).child(top).child(tracks));
+    }
     let card = row()
         .key("sr-bone-card")
         .w_full()
@@ -321,7 +326,6 @@ fn search_skeleton(_w: f32) -> El {
         .fill(th::veil(0.04))
         .child(el().w(BEST_COVER).h(BEST_COVER).radius(14.0).fill(kit::bone_fill()))
         .child(col().gap(10.0).child(kit::text_bone("sr-bone-s", 14.0, 10.0, 80.0)).child(kit::text_bone("sr-bone-h", 24.0, 18.0, 240.0)).child(kit::text_bone("sr-bone-a", 14.0, 10.0, 140.0)));
-    let tracks = kit::bleed(col().gap(2.0).children(rows));
     el().key("sr-loading").w_full().child(col().w_full().gap(28.0).child(card).child(tracks))
 }
 
@@ -339,13 +343,13 @@ fn top_card(s: &State, r: &SearchResult) -> Option<El> {
             .w_full()
             .padding(BEST_PAD)
             .gap(20.0)
-            .items_center()
             .radius(BEST_R)
+            .continuous_corners()
+            .items_center()
+            .fill(th::veil(0.03))
             .cursor(Cursor::Pointer)
-            .fill(th::veil(0.045))
-            .border(1.0, th::veil(0.08))
-            .hov(th::veil(0.03))
-            .press(th::veil(0.07))
+            .hov(th::glass_hover())
+            .press(th::glass_press())
             .hov_group()
     };
     let says = |kind: &str, title: String, sub: String| {
@@ -391,7 +395,7 @@ fn top_card(s: &State, r: &SearchResult) -> Option<El> {
         .child(icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 20.0).color(th::on_solid()).ml(if playing { 0.0 } else { 2.0 }));
     let card = base(format!("sr-best-tr-{}", t.id), &title)
         .on_press(move |s: &mut State| s.play_from_list(ListSrc::Search, &id))
-        .child(kit::cover(s, t.cover_template(), BEST_COVER, 14.0))
+        .child(kit::cover(s, t.cover_template(), BEST_COVER, 18.0))
         .child(says(S::Track.get(lang), title.clone(), t.artists_line()))
         .child(play);
     Some(card)

@@ -26,13 +26,16 @@ Changed:
 - Replaced the full-width top window bar on desktop with an adaptive top-left chrome tab sized to the back/forward buttons and page title, with smooth concave corners and a matching dark bottom-left curve along the sidebar.
 - Removed duplicated desktop headings on Downloads, Collection Downloads, and Favorite Artists so the page content aligns straight below the window header.
 - Redesigned the sign-in screen from scratch with an animated dithered aurora gradient backdrop, floating glass card, browser URL preview, live token detection, and plain three-step instructions.
-- Redesigned the mobile Now Playing screen with larger cover art, dark-glass top controls, a centered audio quality pill in the seek row, a larger Play/Pause button, and a clean three-icon bottom bar for Lyrics, Download, and Queue.
-- Updated RUNE to commit `4c5ef09` with Windows DX12 GPU text retention fixes, faster text layout and virtual list anchoring, and reduced dependency overhead.
+- Redesigned the mobile Now Playing screen with higher control placement, a VK-style bottom arch for Queue (with track count) and Lyrics, a top-right Share button, Like and More paired beside the title, a centered audio quality pill in the seek row, and a cleaner 58px Play/Pause button.
+- Redesigned confirmation and playlist dialogs as compact frosted-glass squircles with lighter centered titles, clear descriptions, borderless options, and vertically stacked action pills.
+- Allowed desktop Home My Wave wheel titles to wrap up to two lines instead of cutting off on a single line.
+- Updated RUNE to commit `e816bf7` with Android build and thread fixes, nested growth and virtual-list layout fixes, rounded-clip border fixes, and faster text layout.
 
 Fixed:
 
 - Fixed streaming playback crashes on Android by storing progressive stream buffers and update APKs in the app cache directory instead of `/data/local/tmp`, and capped consecutive auto-skips after repeated playback failures.
-- Fixed Artist, Album, and Playlist pages hanging on mobile networks when `raw.githubusercontent.com` is slow or unreachable by adding a short timeout and retry cooldown to `fkcensor` list fetches, and added the missing top-left back button on mobile detail pages.
+- Fixed Artist, Album, and Playlist pages hanging or crashing on mobile by adding a 1.5s timeout and retry cooldown to `fkcensor` fetches, unmounting outgoing mobile scroll pages cleanly during navigation, separating loading/ready hero keys, and adding the missing top-left back button.
+- Fixed editorial, generated, and other users' playlists showing the "Upload track" button or accepting drag-and-drop uploads and reordering.
 - Fixed crashes when navigating between playlists, artists, and virtualized lists by updating RUNE's nested growth handling and restoring growth specs on all vertical virtual lists.
 - Fixed freezes on the Downloads page with large offline libraries by caching album/single/artist grouping and virtualizing the active download queue.
 - Fixed backdrop blur disappearing or popping in late while opening dialogs, settings, menus, and glass controls during motion.

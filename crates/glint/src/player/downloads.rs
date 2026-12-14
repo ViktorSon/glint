@@ -35,6 +35,34 @@ impl State {
         self.download_confirm = None;
     }
 
+    /// Cancels all active/queued downloads while keeping already-finished tracks intact.
+    pub fn cancel_active_downloads(&mut self) {
+        self.download_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.downloads.retain(|_, st| !matches!(st, DownloadState::Downloading));
+        self.download_activity = None;
+        self.download_source = None;
+        crate::haptic::light();
+        let msg = match self.lang {
+            crate::i18n::Lang::Ru => "Загрузка отменена",
+            crate::i18n::Lang::En => "Download cancelled",
+        };
+        self.toast(msg);
+    }
+
+    /// Returns `(done, active, total)` download counts for `tracks`.
+    pub fn download_progress_of(&self, tracks: &[Track]) -> (usize, usize, usize) {
+        let mut done = 0usize;
+        let mut active = 0usize;
+        for t in tracks {
+            match self.downloads.get(&t.id) {
+                Some(DownloadState::Done) => done += 1,
+                Some(DownloadState::Downloading) => active += 1,
+                _ => {}
+            }
+        }
+        (done, active, tracks.len())
+    }
+
     pub fn ask_delete_download(&mut self, track: Track) {
         if matches!(self.downloads.get(&track.id), Some(DownloadState::Done)) {
             self.delete_download_confirm = Some(vec![track]);
@@ -162,6 +190,13 @@ impl State {
         let quality = quality.api();
         let fkcensor = self.fkcensor.clone();
         let fkcensor_on = self.settings.fkcensor;
+        let source_page = match &self.page {
+            Page::Library | Page::Album(_) | Page::Playlist(..) | Page::Artist(_) => Some(self.page.clone()),
+            _ => tracks.first().and_then(|t| t.albums.first()).map(|a| Page::Album(a.id.clone())),
+        };
+        if source_page.is_some() {
+            self.download_source = source_page;
+        }
         if let Some(activity) = &mut self.download_activity
             && activity.active > 0
         {
@@ -172,11 +207,14 @@ impl State {
             self.download_activity = Some(DownloadActivity { total: tracks.len(), active: tracks.len(), done: 0, failed: 0, changed_at: self.now });
         }
         let Some(app) = self.app.clone() else { return };
+        let epoch_arc = self.download_epoch.clone();
+        let my_epoch = epoch_arc.load(std::sync::atomic::Ordering::SeqCst);
         let queue = Arc::new(Mutex::new(VecDeque::from(tracks)));
         let workers = DOWNLOAD_PARALLEL.min(queue.lock().map_or(1, |q| q.len()).max(1));
         for _ in 0..workers {
             let queue = queue.clone();
             let app = app.clone();
+            let epoch_arc = epoch_arc.clone();
             let job_backend = backend.clone();
             let job_downloads = downloads.clone();
             let job_cache = cache.clone();
@@ -187,6 +225,9 @@ impl State {
                     job_fkcensor.ensure_loaded(client).await;
                 }
                 loop {
+                    if epoch_arc.load(std::sync::atomic::Ordering::SeqCst) != my_epoch {
+                        break;
+                    }
                     let track = {
                         let mut g = queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         g.pop_front()
@@ -208,7 +249,13 @@ impl State {
                         )
                         .await
                     };
+                    if epoch_arc.load(std::sync::atomic::Ordering::SeqCst) != my_epoch {
+                        break;
+                    }
                     app.update(move |s, _tx| {
+                        if s.download_epoch.load(std::sync::atomic::Ordering::SeqCst) != my_epoch {
+                            return;
+                        }
                         let ok = result.is_ok();
                         if result == Ok(true) {
                             s.clean_tracks.insert(id.clone());
@@ -249,7 +296,24 @@ async fn download_one_track(
     fkcensor: &crate::fkcensor::FkCensor,
     fkcensor_on: bool,
 ) -> Result<bool, DownloadFail> {
-    let cover_url = State::cover_key(track.cover_template());
+    let cover_tpl = track.cover_template().map(str::to_owned);
+    let cover_url = cover_tpl.as_deref().map(|t| ym_api::cover::url(t, crate::art::COVER_LG));
+    let mut dep_templates: Vec<String> = Vec::new();
+    for alb in &track.albums {
+        if let Some(tpl) = alb.cover_template()
+            && cover_tpl.as_deref() != Some(tpl)
+            && !dep_templates.iter().any(|s| s == tpl)
+        {
+            dep_templates.push(tpl.to_owned());
+        }
+    }
+    for artist in &track.artists {
+        if let Some(tpl) = artist.cover_template()
+            && !dep_templates.iter().any(|s| s == tpl)
+        {
+            dep_templates.push(tpl.to_owned());
+        }
+    }
     let raw_tmp = downloads.temp_path(&format!("raw-{}", track.id));
     let extras = async {
         let lyrics = tokio::time::timeout(std::time::Duration::from_secs(8), backend.lyrics(track, fkcensor, fkcensor_on))
@@ -257,36 +321,35 @@ async fn download_one_track(
             .ok()
             .and_then(Result::ok)
             .unwrap_or_default();
-        let (cover_png, cover_raw) = match &cover_url {
+        let (cover_png, cover_raw) = match cover_tpl.as_deref() {
             None => (None, None),
-            Some(url) => {
-                let from_ram = art.encoded(url);
-                let disk_cache = cache.cloned();
-                let url_disk = url.clone();
-                let local = tokio::task::spawn_blocking(move || from_ram.or_else(|| disk_cache.as_ref().and_then(|d| d.get(&url_disk)))).await.ok().flatten();
-                let (raw, from_net) = match local {
-                    Some(bytes) => (Some(bytes), false),
-                    None => (backend.image_bytes(url).await, true),
-                };
+            Some(tpl) => {
+                let raw = fetch_and_store_offline_art(tpl, backend, downloads, cache, Some(art)).await;
                 let png = match &raw {
                     Some(bytes) => {
                         let bytes = bytes.clone();
                         tokio::task::spawn_blocking(move || {
-                            let img = crate::art::decode(&bytes, crate::art::COVER_PX)?;
+                            let img = crate::art::decode(&bytes, crate::art::COVER_LG)?;
                             crate::art::encode_png(&img)
                         })
                         .await
                         .ok()
                         .flatten()
                     }
-                    None => match backend.image(url, crate::art::COVER_PX).await {
-                        Some(image) => tokio::task::spawn_blocking(move || crate::art::encode_png(&image)).await.ok().flatten(),
+                    None => match cover_url.as_deref() {
+                        Some(url) => match backend.image(url, crate::art::COVER_LG).await {
+                            Some(image) => tokio::task::spawn_blocking(move || crate::art::encode_png(&image)).await.ok().flatten(),
+                            None => None,
+                        },
                         None => None,
                     },
                 };
-                (png, from_net.then_some(raw).flatten())
+                (png, raw)
             }
         };
+        for tpl in &dep_templates {
+            let _ = fetch_and_store_offline_art(tpl, backend, downloads, cache, Some(art)).await;
+        }
         (lyrics, cover_png, cover_raw)
     };
     let file = async {
@@ -353,4 +416,125 @@ async fn download_one_track(
     .ok()
     .flatten();
     stored.ok_or(DownloadFail::Storage)
+}
+
+
+/// Fetches artwork at 600x600 (`COVER_LG`, falling back to `COVER_CARD` if unavailable) and
+/// persists it in `DownloadStore` so downloaded tracks, albums, and artist avatars render crisply offline.
+async fn fetch_and_store_offline_art(
+    tpl: &str,
+    backend: &crate::net::Backend,
+    downloads: &Arc<crate::store::DownloadStore>,
+    cache: Option<&Arc<ym_audio::DiskCache>>,
+    art: Option<&crate::art::ArtCache>,
+) -> Option<Arc<[u8]>> {
+    let url_lg = ym_api::cover::url(tpl, crate::art::COVER_LG);
+    let dl_check = downloads.clone();
+    let k_check = url_lg.clone();
+    if let Some(existing) = tokio::task::spawn_blocking(move || dl_check.get_art(&k_check)).await.ok().flatten() {
+        return Some(existing);
+    }
+    let from_ram = art.and_then(|a| a.encoded(&url_lg));
+    let disk_cache = cache.cloned();
+    let k_disk = url_lg.clone();
+    let local = tokio::task::spawn_blocking(move || from_ram.or_else(|| disk_cache.as_ref().and_then(|d| d.get(&k_disk)))).await.ok().flatten();
+    let raw = match local {
+        Some(bytes) => Some(bytes),
+        None => match backend.image_bytes(&url_lg).await {
+            Some(bytes) => Some(bytes),
+            None => {
+                let url_card = ym_api::cover::url(tpl, crate::art::COVER_CARD);
+                backend.image_bytes(&url_card).await
+            }
+        },
+    };
+    if let Some(bytes) = raw {
+        let dl_put = downloads.clone();
+        let cache_put = cache.cloned();
+        let k_put = url_lg;
+        let b_put = bytes.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = dl_put.put_art(&k_put, &b_put);
+            if let Some(c) = cache_put {
+                let _ = c.put(&k_put, &b_put);
+            }
+        })
+        .await;
+        return Some(bytes);
+    }
+    None
+}
+
+static OFFLINE_ART_BACKFILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl State {
+    /// Quietly downloads missing 600x600 track/album covers and artist avatars for already-downloaded
+    /// tracks whenever the device is online, so older downloads also look crisp offline.
+    pub fn backfill_offline_art(&self) {
+        if !self.network.online || self.downloaded_tracks.is_empty() {
+            return;
+        }
+        let Some(downloads) = self.download_store.clone() else { return };
+        let mut missing: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for track in self.downloaded_tracks.values() {
+            if let Some(tpl) = track.cover_template()
+                && seen.insert(tpl.to_owned())
+            {
+                let url = ym_api::cover::url(tpl, crate::art::COVER_LG);
+                if !downloads.has_art(&url) {
+                    missing.push(tpl.to_owned());
+                }
+            }
+            for alb in &track.albums {
+                if let Some(tpl) = alb.cover_template()
+                    && seen.insert(tpl.to_owned())
+                {
+                    let url = ym_api::cover::url(tpl, crate::art::COVER_LG);
+                    if !downloads.has_art(&url) {
+                        missing.push(tpl.to_owned());
+                    }
+                }
+            }
+            for artist in &track.artists {
+                if let Some(tpl) = artist.cover_template()
+                    && seen.insert(tpl.to_owned())
+                {
+                    let url = ym_api::cover::url(tpl, crate::art::COVER_LG);
+                    if !downloads.has_art(&url) {
+                        missing.push(tpl.to_owned());
+                    }
+                }
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        if OFFLINE_ART_BACKFILL.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let backend = self.backend.clone();
+        let cache = self.cache.clone();
+        let queue = Arc::new(Mutex::new(VecDeque::from(missing)));
+        crate::net::spawn(async move {
+            let mut handles = Vec::new();
+            for _ in 0..DOWNLOAD_PARALLEL {
+                let q = queue.clone();
+                let b = backend.clone();
+                let dl = downloads.clone();
+                let c = cache.clone();
+                handles.push(tokio::spawn(async move {
+                    loop {
+                        let next = q.lock().ok().and_then(|mut g| g.pop_front());
+                        let Some(tpl) = next else { break };
+                        let _ = fetch_and_store_offline_art(&tpl, &b, &dl, c.as_ref(), None).await;
+                    }
+                }));
+            }
+            for h in handles {
+                let _ = h.await;
+            }
+            OFFLINE_ART_BACKFILL.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
 }

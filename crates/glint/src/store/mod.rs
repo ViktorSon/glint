@@ -28,29 +28,44 @@ pub struct LocalPlaylistData {
     pub order: Vec<String>,
 }
 
+fn default_scale() -> f64 {
+    1.0
+}
+
 /// Where the window was when it last closed, in physical pixels: its frame's top-left, its
-/// content's size, and whether it was maximized (then the frame is the one it restores to).
+/// content's size, display scale, and whether it was maximized (then the frame is the one it
+/// restores to).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedWindow {
     pub position: (i32, i32),
     pub size: (u32, u32),
+    #[serde(default = "default_scale")]
+    pub scale: f64,
     pub maximized: bool,
 }
+
+/// Service name in the OS credential store (Windows Credential Manager, macOS Keychain,
+/// Linux Secret Service, Android Keystore).
+const CRED_SERVICE: &str = "io.github.orphytype.glint";
+const CRED_ACCOUNT: &str = "yandex-music";
 
 #[derive(Clone, Debug)]
 pub struct Store {
     pub(super) config: Option<PathBuf>,
     pub(super) cache: Option<PathBuf>,
+    /// True when `GLINT_DATA_DIR` or `glint.portable` is active, keeping the token inside the
+    /// folder instead of the OS credential store.
+    portable: bool,
 }
 
 impl Store {
     /// The real folders, a private folder when `GLINT_DATA_DIR` is set, or the `data` folder next to
     /// the exe for a portable copy.
     pub fn open() -> Store {
-        let dirs = match (std::env::var_os("GLINT_DATA_DIR"), io::portable_root()) {
-            (Some(root), _) => Some(rune::dirs::AppDirs::rooted(root, io::APP_ID)),
-            (None, Some(root)) => Some(rune::dirs::AppDirs::rooted(root, io::APP_ID)),
-            (None, None) => rune::dirs::AppDirs::new(io::APP_ID),
+        let (dirs, portable) = match (std::env::var_os("GLINT_DATA_DIR"), io::portable_root()) {
+            (Some(root), _) => (Some(rune::dirs::AppDirs::rooted(root, io::APP_ID)), true),
+            (None, Some(root)) => (Some(rune::dirs::AppDirs::rooted(root, io::APP_ID)), true),
+            (None, None) => (rune::dirs::AppDirs::new(io::APP_ID), false),
         };
         let (config, cache) = match dirs {
             Some(d) => {
@@ -62,12 +77,12 @@ impl Store {
             }
             None => (None, None),
         };
-        Store { config, cache }
+        Store { config, cache, portable }
     }
 
     /// A store that keeps nothing (headless snapshots).
     pub fn none() -> Store {
-        Store { config: None, cache: None }
+        Store { config: None, cache: None, portable: true }
     }
 
     /// Where the picture picked for behind the player is kept.
@@ -81,6 +96,16 @@ impl Store {
 
     pub fn downloads_dir(&self) -> Option<PathBuf> {
         self.cache.as_ref().map(|c| c.join("downloads"))
+    }
+
+    /// Folder where `rune-update` stores its state and staged updates.
+    pub fn updates_dir(&self) -> Option<PathBuf> {
+        self.cache.as_ref().map(|c| c.join("updates"))
+    }
+
+    /// Root cache folder used by RUNE's launch-page prefetcher (`launch-pages.bin`).
+    pub fn cache_root(&self) -> Option<&std::path::Path> {
+        self.cache.as_deref()
     }
 
     /// Folder holding local anonymized diagnostic logs (`glint.log`, `glint.prev.log`, `system.txt`).
@@ -156,12 +181,40 @@ impl Store {
         }
     }
 
-    /// Returns whether a saved token file is present without decrypting it.
+    fn use_system_credentials(&self) -> bool {
+        !self.portable && self.config.is_some()
+    }
+
+    /// Returns whether a saved token is likely present without blocking on decryption.
     pub fn has_token(&self) -> bool {
-        self.config.as_ref().is_some_and(|d| d.join("token.bin").is_file())
+        self.config.as_ref().is_some_and(|d| d.join("token.bin").is_file() || d.join(".token_stored").is_file())
     }
 
     pub fn load_token(&self) -> Option<String> {
+        if self.use_system_credentials() {
+            if let Ok(Some(cred)) = rune::credentials::Credentials::system().read(CRED_SERVICE)
+                && let Ok(token) = std::str::from_utf8(cred.secret())
+                && !token.trim().is_empty()
+            {
+                return Some(token.to_owned());
+            }
+            // One-time migration from legacy token.bin into the OS credential store.
+            if let Some(path) = self.read_file("token.bin")
+                && let Ok(sealed) = std::fs::read(&path)
+                && let Some(plain) = io::unprotect(&sealed)
+                && let Ok(token) = String::from_utf8(plain)
+                && !token.trim().is_empty()
+            {
+                if rune::credentials::Credentials::system().write(CRED_SERVICE, CRED_ACCOUNT, token.as_bytes()).is_ok() {
+                    let _ = std::fs::remove_file(&path);
+                    if let Some(marker) = self.write_file(".token_stored") {
+                        io::write_atomic(&marker, b"1");
+                    }
+                }
+                return Some(token);
+            }
+            return None;
+        }
         let path = self.read_file("token.bin")?;
         let sealed = std::fs::read(path).ok()?;
         let plain = io::unprotect(&sealed)?;
@@ -169,6 +222,32 @@ impl Store {
     }
 
     pub fn save_token(&self, token: Option<&str>) {
+        if self.use_system_credentials() {
+            let creds = rune::credentials::Credentials::system();
+            match token {
+                Some(t) => {
+                    if creds.write(CRED_SERVICE, CRED_ACCOUNT, t.as_bytes()).is_ok() {
+                        if let Some(marker) = self.write_file(".token_stored") {
+                            io::write_atomic(&marker, b"1");
+                        }
+                        if let Some(legacy) = self.read_file("token.bin") {
+                            let _ = std::fs::remove_file(legacy);
+                        }
+                        return;
+                    }
+                }
+                None => {
+                    let _ = creds.delete(CRED_SERVICE);
+                    if let Some(marker) = self.write_file(".token_stored") {
+                        let _ = std::fs::remove_file(marker);
+                    }
+                    if let Some(legacy) = self.write_file("token.bin") {
+                        let _ = std::fs::remove_file(legacy);
+                    }
+                    return;
+                }
+            }
+        }
         let Some(path) = self.write_file("token.bin") else { return };
         match token {
             Some(t) => {

@@ -391,7 +391,12 @@ impl State {
     /// Loads one or more local audio files (`.mp3`, `.flac`, `.m4a`, `.wav`) into playlist `(uid, kind)`
     /// at the beginning of the list.
     pub fn upload_playlist_files(&mut self, uid: i64, kind: i64, paths: Vec<std::path::PathBuf>) {
-        if paths.is_empty() {
+        let handles = paths.into_iter().map(rune::FileHandle::from_path).collect();
+        self.upload_playlist_handles(uid, kind, handles);
+    }
+
+    pub fn upload_playlist_handles(&mut self, uid: i64, kind: i64, handles: Vec<rune::FileHandle>) {
+        if handles.is_empty() {
             return;
         }
         let store = self.download_store.clone();
@@ -400,20 +405,18 @@ impl State {
         self.job(
             async move {
                 let mut loaded = Vec::new();
-                for path in paths {
-                    let p_read = path.clone();
-                    let Ok(Ok(raw)) = tokio::task::spawn_blocking(move || std::fs::read(&p_read)).await else { continue };
-                    if raw.is_empty() {
-                        continue;
-                    }
-                    let ext = path
+                for handle in handles {
+                    let filename = if handle.name().is_empty() { "track.mp3".to_owned() } else { handle.name().to_owned() };
+                    let ext = handle
                         .extension()
-                        .and_then(|e| e.to_str())
                         .map(str::to_ascii_lowercase)
                         .filter(|e| matches!(e.as_str(), "mp3" | "flac" | "m4a" | "wav" | "ogg" | "aac"))
                         .unwrap_or_else(|| "mp3".to_owned());
-                    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Track").to_owned();
-                    let filename = path.file_name().and_then(|s| s.to_str()).unwrap_or("track.mp3").to_owned();
+                    let stem = std::path::Path::new(&filename).file_stem().and_then(|s| s.to_str()).unwrap_or("Track").to_owned();
+                    let Ok(Ok(raw)) = tokio::task::spawn_blocking(move || handle.read_bytes()).await else { continue };
+                    if raw.is_empty() {
+                        continue;
+                    }
                     let (title, artist, album_title) = crate::audio_tags::read_tags(&raw, &stem);
                     let arc_bytes: std::sync::Arc<[u8]> = raw.into();
                     let dur_ms = ym_audio::probe_duration_ms(arc_bytes.clone(), &ext);

@@ -24,6 +24,8 @@ pub struct DownloadStore {
     /// Existing `audio-*` file names in `dir`, kept in sync on writes/deletes to avoid 20-40
     /// failed `std::fs::read` syscalls per streamed track.
     audio_files: Arc<RwLock<HashSet<String>>>,
+    /// Existing `art-*` file names in `dir` (persistent 600x600 covers and artist avatars).
+    art_files: Arc<RwLock<HashSet<String>>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -39,18 +41,26 @@ impl DownloadStore {
         let dir = dir.into();
         std::fs::create_dir_all(&dir)?;
         let mut files = HashSet::new();
+        let mut arts = HashSet::new();
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
                 if let Some(name) = entry.file_name().to_str() {
                     if name.starts_with("audio-") {
                         files.insert(name.to_owned());
+                    } else if name.starts_with("art-") {
+                        arts.insert(name.to_owned());
                     } else if name.starts_with(".dl-") && name.ends_with(".tmp") {
                         let _ = std::fs::remove_file(entry.path());
                     }
                 }
             }
         }
-        Ok(Self { dir, write: Arc::new(Mutex::new(())), audio_files: Arc::new(RwLock::new(files)) })
+        Ok(Self {
+            dir,
+            write: Arc::new(Mutex::new(())),
+            audio_files: Arc::new(RwLock::new(files)),
+            art_files: Arc::new(RwLock::new(arts)),
+        })
     }
 
     /// Allocates a unique temporary file path inside the download directory so finished tracks can
@@ -309,6 +319,57 @@ impl DownloadStore {
             std::fs::remove_file(entry.path())?;
         }
         self.audio_files.write().unwrap_or_else(PoisonError::into_inner).clear();
+        self.art_files.write().unwrap_or_else(PoisonError::into_inner).clear();
+        Ok(())
+    }
+
+    fn normalize_art_key(key: &str) -> &str {
+        if let Some((prefix, tail)) = key.rsplit_once('/')
+            && let Some((w, h)) = tail.split_once('x')
+            && !w.is_empty()
+            && !h.is_empty()
+            && w.bytes().all(|b| b.is_ascii_digit())
+            && h.bytes().all(|b| b.is_ascii_digit())
+        {
+            return prefix;
+        }
+        key
+    }
+
+    fn art_file_name(key: &str) -> String {
+        let norm = Self::normalize_art_key(key);
+        let mut h: u128 = 0x6c62272e07bb014262b821756295c58d;
+        for b in norm.as_bytes() {
+            h ^= u128::from(*b);
+            h = h.wrapping_mul(0x0000000001000000000000000000013b);
+        }
+        format!("art-{h:032x}.img")
+    }
+
+    /// Returns true if high-res offline artwork for `key` (any size variant) is stored persistently.
+    pub fn has_art(&self, key: &str) -> bool {
+        let name = Self::art_file_name(key);
+        self.art_files.read().unwrap_or_else(PoisonError::into_inner).contains(&name)
+    }
+
+    /// Reads persistent offline artwork for `key` (matching any `{W}x{H}` variant).
+    pub fn get_art(&self, key: &str) -> Option<Arc<[u8]>> {
+        let name = Self::art_file_name(key);
+        if !self.art_files.read().unwrap_or_else(PoisonError::into_inner).contains(&name) {
+            return None;
+        }
+        std::fs::read(self.dir.join(name)).ok().map(Arc::from)
+    }
+
+    /// Persists high-res offline artwork (covers, album art, artist avatars) so it is never evicted.
+    pub fn put_art(&self, key: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let name = Self::art_file_name(key);
+        let path = self.dir.join(&name);
+        {
+            let _guard = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+            write_atomic_result(&path, bytes)?;
+        }
+        self.art_files.write().unwrap_or_else(PoisonError::into_inner).insert(name);
         Ok(())
     }
 }

@@ -17,15 +17,12 @@ use crate::eq::EqSettings;
 use crate::source::{AudioData, NO_SEEK, Playback, SWITCH_FADE_SECS, Shared, SourceCtl, Track};
 use crate::{AudioError, Event, LoadHint, PlaybackState};
 
-/// How often the thread checks, while a track is playing, whether the source ended or moved on to
-/// the queued track. Nothing is polled when the engine is idle.
-const POLL: Duration = Duration::from_millis(15);
-
 enum Cmd {
     Load { token: u64, audio: AudioData, hint: LoadHint, play: bool, start: Duration },
     Enqueue { token: u64, audio: AudioData, hint: LoadHint },
     Unqueue,
     Stop,
+    Wake,
     Shutdown,
 }
 
@@ -52,21 +49,23 @@ impl Engine {
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let on_event: Arc<dyn Fn(Event) + Send + Sync> = Arc::new(on_event);
+        let wake_tx = tx.clone();
         let thread = thread::Builder::new()
             .name("ym-audio".into())
             .spawn({
                 let shared = shared.clone();
                 let streams = streams.clone();
-                move || run(rx, shared, streams, on_event, ready_tx)
+                move || run(rx, wake_tx, shared, streams, on_event, ready_tx)
             })
             .map_err(|e| AudioError::Device(e.to_string()))?;
-        match ready_rx.recv() {
+        match ready_rx.recv_timeout(Duration::from_secs(4)) {
             Ok(Ok(())) => Ok(Engine { tx, shared, analyzer: Mutex::new(Analyzer::new()), streams, thread: Mutex::new(Some(thread)) }),
             Ok(Err(e)) => {
                 let _ = thread.join();
                 Err(e)
             }
-            Err(_) => {
+            Err(RecvTimeoutError::Timeout) => Err(AudioError::Device("audio device initialization timed out".into())),
+            Err(RecvTimeoutError::Disconnected) => {
                 let _ = thread.join();
                 Err(AudioError::Device("the audio thread stopped unexpectedly".into()))
             }
@@ -241,14 +240,22 @@ fn open_sink(on_event: &Arc<dyn Fn(Event) + Send + Sync>) -> Result<MixerDeviceS
 }
 
 /// Starts `track`, fading out whatever played before.
-fn start_playback(sink: &MixerDeviceSink, shared: &Arc<Shared>, live: &mut Option<Live>, track: Track, start: Duration, play: bool) {
+fn start_playback(
+    sink: &MixerDeviceSink,
+    wake: &Arc<dyn Fn() + Send + Sync>,
+    shared: &Arc<Shared>,
+    live: &mut Option<Live>,
+    track: Track,
+    start: Duration,
+    play: bool,
+) {
     let old = live.take();
     shared.paused.store(!play, Ordering::Relaxed);
     shared.seek_us.store(NO_SEEK, Ordering::Relaxed);
     shared.tap.clear();
     shared.token.store(track.token, Ordering::Release);
     shared.dur_us.store(track.duration.map_or(0, |d| d.as_micros() as u64), Ordering::Relaxed);
-    let (token, ctl) = (track.token, Arc::new(SourceCtl::new()));
+    let (token, ctl) = (track.token, Arc::new(SourceCtl::new(wake.clone())));
     sink.mixer().add(Playback::new(track, ctl.clone(), shared.clone(), start, SWITCH_FADE_SECS));
     if let Some(old) = old {
         old.ctl.stop_with_fade(SWITCH_FADE_SECS);
@@ -258,6 +265,7 @@ fn start_playback(sink: &MixerDeviceSink, shared: &Arc<Shared>, live: &mut Optio
 
 fn run(
     rx: mpsc::Receiver<Cmd>,
+    wake_tx: Sender<Cmd>,
     shared: Arc<Shared>,
     streams: Arc<Mutex<ActiveStreams>>,
     on_event: Arc<dyn Fn(Event) + Send + Sync>,
@@ -272,34 +280,24 @@ fn run(
     };
     let _ = ready.send(Ok(()));
     let emit = |e: Event| on_event(e);
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = wake_tx.send(Cmd::Wake);
+    });
     let mut live: Option<Live> = None;
 
-    loop {
-        // While a track plays, poll often enough to notice it ending or handing over to the
-        // queued one. With nothing playing there is nothing to look at, so block on the channel
-        // instead of waking up every 15 ms for nothing.
-        let cmd = if live.is_some() {
-            match rx.recv_timeout(POLL) {
-                Ok(cmd) => Some(cmd),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
-        } else {
-            match rx.recv() {
-                Ok(cmd) => Some(cmd),
-                Err(_) => break,
-            }
-        };
+    // Event-driven: blocks until a control command arrives or the audio source signals a track
+    // advance / end via `Cmd::Wake` (zero periodic polling when paused or playing).
+    while let Ok(cmd) = rx.recv() {
         match cmd {
-            Some(Cmd::Shutdown) => break,
-            None => {}
-            Some(Cmd::Load { token, audio, hint, play, start }) => {
+            Cmd::Shutdown => break,
+            Cmd::Wake => {}
+            Cmd::Load { token, audio, hint, play, start } => {
                 if audio.is_cancelled() {
                     continue;
                 }
                 let check = audio.clone();
                 match Track::open(token, audio, &hint, start) {
-                    Ok(track) => start_playback(&sink, &shared, &mut live, track, start, play),
+                    Ok(track) => start_playback(&sink, &wake, &shared, &mut live, track, start, play),
                     Err(_) if check.is_cancelled() => {}
                     Err(e) => {
                         // The old track must not keep playing under the name of the one that failed.
@@ -312,7 +310,7 @@ fn run(
                     }
                 }
             }
-            Some(Cmd::Enqueue { token, audio, hint }) => {
+            Cmd::Enqueue { token, audio, hint } => {
                 if audio.is_cancelled() {
                     continue;
                 }
@@ -326,12 +324,12 @@ fn run(
                     },
                 }
             }
-            Some(Cmd::Unqueue) => {
+            Cmd::Unqueue => {
                 if let Some(l) = &live {
                     l.ctl.lock_next().take();
                 }
             }
-            Some(Cmd::Stop) => {
+            Cmd::Stop => {
                 if let Some(old) = live.take() {
                     old.ctl.stop_with_fade(0.012);
                 }
@@ -370,7 +368,7 @@ fn run(
                             st.current = st.next.take();
                         }
                     }
-                    start_playback(&sink, &shared, &mut live, track, Duration::ZERO, play);
+                    start_playback(&sink, &wake, &shared, &mut live, track, Duration::ZERO, play);
                     emit(Event::Advanced { token });
                 }
                 None => {

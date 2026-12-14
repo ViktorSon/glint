@@ -38,8 +38,33 @@ impl State {
             Station::Album(a) => (S::WaveByRelease, Some(Page::Album(a.clone()))),
             Station::Collection => (S::WaveByCollection, Some(Page::Library)),
         };
+        if !self.network.online && matches!(station, Station::Collection) && self.play_offline_collection_fallback() {
+            return;
+        }
         self.wave_label = Some((kind, FromName::Text(name.to_owned()), page));
         self.run_wave(&id);
+    }
+
+    fn play_offline_collection_fallback(&mut self) -> bool {
+        let mut tracks: Vec<Track> = self
+            .download_order
+            .iter()
+            .filter_map(|id| self.downloaded_tracks.get(id).cloned())
+            .collect();
+        if tracks.is_empty() {
+            tracks.extend(self.downloaded_tracks.values().cloned());
+        }
+        if tracks.is_empty() {
+            return false;
+        }
+        self.wave_label = None;
+        self.play_all(tracks, true);
+        let msg = match self.lang {
+            crate::i18n::Lang::Ru => "Нет сети — включены скачанные треки",
+            crate::i18n::Lang::En => "Offline — playing downloaded tracks",
+        };
+        self.toast(msg);
+        true
     }
 
     pub fn wave_tune(&self, id: &str) -> WaveTune {
@@ -69,7 +94,7 @@ impl State {
             s.player.wave_fetching = false;
             match res {
                 Ok(wb) if !wb.batch.tracks.is_empty() => {
-                    s.play_queue(wb.batch.tracks, 0, Source::Wave { preset: p, batch: wb.batch.batch_id, session: wb.session, round: 1 });
+                    s.play_queue_skip_disliked(wb.batch.tracks, 0, Source::Wave { preset: p, batch: wb.batch.batch_id, session: wb.session, round: 1 });
                     if let Some((kind, name, page)) = s.wave_label.take() {
                         s.playing_from = Some(PlayingFrom { wave: true, kind, name, page });
                     }
@@ -79,7 +104,14 @@ impl State {
                     let text = s.tr(S::Nothing);
                     s.toast(text);
                 }
-                Err(e) => s.error_toast(&e),
+                Err(e) => {
+                    let is_col = p == Station::Collection.id();
+                    s.wave_label = None;
+                    if is_col && s.play_offline_collection_fallback() {
+                        return;
+                    }
+                    s.error_toast(&e);
+                }
             }
         });
     }
@@ -152,7 +184,7 @@ impl State {
                 let mut known: std::collections::HashSet<String> = s.player.queue[from..].iter().map(|t| t.id.clone()).collect();
                 let mut fresh: Vec<Track> = Vec::new();
                 for t in wb.batch.tracks {
-                    if s.track_playable(&t) && known.insert(t.id.clone()) {
+                    if s.track_playable(&t) && !s.is_disliked(&t.id) && known.insert(t.id.clone()) {
                         fresh.push(t);
                     }
                 }
@@ -181,11 +213,12 @@ impl State {
                 let was_idle = !s.player.playing && s.player.index.is_some_and(|i| i + 1 >= s.player.queue.len());
                 s.player.queue.extend(fresh.iter().cloned());
                 s.player.original.extend(fresh);
-                let next_idx = s.player.index.unwrap_or(0) + 1;
+                let cur_idx = s.player.index.unwrap_or(0);
+                let next_idx = s.next_playable_index(cur_idx, false);
                 let remaining_after = s.player.queue.len().saturating_sub(s.player.index.map_or(0, |i| i + 1));
-                if (was_idle || advance_pending) && s.player.queue.len() > next_idx {
+                if (was_idle || advance_pending) && let Some(ni) = next_idx {
                     s.player.queue_empty_streak = 0;
-                    s.play_index(next_idx);
+                    s.play_index(ni);
                 } else if remaining_after <= WAVE_AHEAD && fresh_count > 0 {
                     // Still short (skips during the fetch ate into the batch): fetch again now
                     // instead of waiting for the queue to run down to the last tracks.
@@ -219,6 +252,7 @@ impl State {
     }
 
     pub fn toggle_pause(&mut self) {
+        crate::haptic::light();
         if self.current().is_none() {
             if !self.player.queue.is_empty() {
                 self.play_index(0);
@@ -253,16 +287,17 @@ impl State {
         if !self.can_next() {
             return;
         }
+        crate::haptic::medium();
         let skipped = self.player.pos_ms as f64 / 1000.0;
         self.wave_event(WaveEvent::Skip, skipped);
         let Some(i) = self.player.index else { return };
-        if i + 1 < self.player.queue.len() {
-            self.play_index(i + 1);
+        if let Some(ni) = self.next_playable_index(i, false) {
+            self.play_index(ni);
         } else if !self.player.queue_cleared {
             self.player.wave_advance_pending = true;
             self.top_up_queue();
-        } else {
-            self.play_index(0);
+        } else if let Some(ni) = self.next_playable_index(i, true) {
+            self.play_index(ni);
         }
     }
 
@@ -273,13 +308,15 @@ impl State {
         let Some(i) = self.player.index else { return };
         let skipped = self.player.pos_ms as f64 / 1000.0;
         self.wave_event(WaveEvent::Skip, skipped);
-        if i + 1 < self.player.queue.len() {
-            self.play_index(i + 1);
+        if let Some(ni) = self.next_playable_index(i, false) {
+            self.play_index(ni);
         } else if !self.player.queue_cleared {
             self.player.wave_advance_pending = true;
             self.top_up_queue();
-        } else if self.player.repeat == Repeat::All && self.player.queue.len() > 1 {
-            self.play_index(0);
+        } else if self.player.repeat == Repeat::All
+            && let Some(ni) = self.next_playable_index(i, true)
+        {
+            self.play_index(ni);
         } else {
             self.player.token_seed += 1;
             self.player.token = self.player.token_seed;
@@ -298,17 +335,45 @@ impl State {
         }
     }
 
+    /// Returns the immediate `(previous, next)` tracks around the currently playing track
+    /// for horizontal swipe carousels (respecting repeat wrap when queue has >1 track).
+    pub fn adjacent_tracks(&self) -> (Option<&Track>, Option<&Track>) {
+        let p = &self.player;
+        let Some(i) = p.index else { return (None, None) };
+        let wrap = p.repeat != Repeat::Off;
+        let prev = self.prev_playable_index(i, wrap).and_then(|j| p.queue.get(j));
+        let next = self.next_playable_index(i, wrap).and_then(|j| p.queue.get(j));
+        (prev, next)
+    }
+
+    /// Always steps to the previous track in the queue (used by horizontal swipe carousels
+    /// where visually sliding to the previous card should switch tracks even past 3.5s).
+    pub fn prev_track_forced(&mut self) {
+        if !self.can_prev() {
+            return;
+        }
+        crate::haptic::medium();
+        let Some(i) = self.player.index else { return };
+        let wrap = self.player.repeat != Repeat::Off;
+        if let Some(pi) = self.prev_playable_index(i, wrap) {
+            self.play_index(pi);
+        } else {
+            self.seek_ms(0);
+        }
+    }
+
     pub fn prev(&mut self) {
         if !self.can_prev() {
             return;
         }
+        crate::haptic::medium();
         let Some(i) = self.player.index else { return };
         if self.player.pos_ms > 3500 && !self.player.loading {
             self.seek_ms(0);
-        } else if i > 0 {
-            self.play_index(i - 1);
+        } else if let Some(pi) = self.prev_playable_index(i, self.player.repeat != Repeat::Off) {
+            self.play_index(pi);
         } else {
-            self.play_index(self.player.queue.len() - 1);
+            self.seek_ms(0);
         }
     }
 
@@ -404,7 +469,7 @@ impl State {
             return;
         }
         if self.player.queue.is_empty() {
-            self.play_queue(tracks, 0, Source::Manual);
+            self.play_queue_skip_disliked(tracks, 0, Source::Manual);
             return;
         }
         let at = if next { self.player.index.map_or(0, |i| i + 1) } else { self.player.queue.len() };

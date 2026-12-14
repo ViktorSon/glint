@@ -67,19 +67,46 @@ impl State {
         }
     }
 
-    /// Updates Home's slim top-edge seek bar `Live` fill and thumb rects when its 0.5 pt quantized
-    /// width changes.
+    /// Updates Home's slim top-edge seek bar (or full-height pill fill wall on mobile) `Live`
+    /// fill and thumb rects when its 0.5 pt quantized width changes.
     pub fn update_home_seek_live(&self, width: f32, frac: f32) -> (&rune::Live<[f32; 4]>, &rune::Live<[f32; 4]>) {
+        let h = self.seek_h_home.get();
         let w = (width * frac).max(if frac > 0.002 { 3.0 } else { 0.0 });
         let q = (w * 2.0).round() as u32;
         let fill_w = q as f32 * 0.5;
         let thumb_x = (width * frac - 4.0).clamp(0.0, (width - 8.0).max(0.0));
         self.seek_w_home.set(width);
         if self.seek_px_home.replace(q) != q {
-            self.lives.seek_home.set([0.0, 0.0, fill_w, 2.5]);
+            self.lives.seek_home.set([0.0, 0.0, fill_w, h]);
             self.lives.seek_home_thumb.set([thumb_x, 0.0, 8.0, 8.0]);
         }
         (&self.lives.seek_home, &self.lives.seek_home_thumb)
+    }
+
+    /// Updates Home's mobile full-height title pill progress wall `Live` rect.
+    pub fn update_home_wall_live(&self, width: f32, height: f32, frac: f32) -> &rune::Live<[f32; 4]> {
+        let h_changed = (self.seek_h_home.replace(height) - height).abs() > 0.1;
+        let w = if frac > 0.002 { (width * frac).max(2.0) } else { 0.0 };
+        let q = (w * 2.0).round() as u32;
+        let fill_w = q as f32 * 0.5;
+        self.seek_w_home.set(width);
+        if self.seek_px_home.replace(q) != q || h_changed {
+            self.lives.seek_home.set([0.0, 0.0, fill_w, height]);
+        }
+        &self.lives.seek_home
+    }
+
+    /// Updates the mobile mini-player full-height progress wall `Live` rect.
+    pub fn update_dock_wall_live(&self, width: f32, height: f32, frac: f32) -> &rune::Live<[f32; 4]> {
+        let h_changed = (self.seek_h_dock.replace(height) - height).abs() > 0.1;
+        let w = if frac > 0.002 { (width * frac).max(2.0) } else { 0.0 };
+        let q = (w * 2.0).round() as u32;
+        let fill_w = q as f32 * 0.5;
+        self.seek_w_dock.set(width);
+        if self.seek_px_dock.replace(q) != q || h_changed {
+            self.lives.seek_dock.set([0.0, 0.0, fill_w, height]);
+        }
+        &self.lives.seek_dock
     }
 
     /// Updates a native seek bar's `Live` fill and hover-thumb rects only when its 0.5 pt
@@ -90,17 +117,19 @@ impl State {
         let fill_w = q as f32 * 0.5;
         let thumb_x = (width * frac - 6.0).clamp(0.0, (width - 12.0).max(0.0));
         if dock {
+            let h = self.seek_h_dock.get();
             let thumb_x = (width * frac - 4.0).clamp(0.0, (width - 8.0).max(0.0));
             self.seek_w_dock.set(width);
             if self.seek_px_dock.replace(q) != q {
-                self.lives.seek_dock.set([0.0, 0.0, fill_w, 2.0]);
+                self.lives.seek_dock.set([0.0, 0.0, fill_w, h]);
                 self.lives.seek_dock_thumb.set([thumb_x, 0.0, 8.0, 8.0]);
             }
             (&self.lives.seek_dock, &self.lives.seek_dock_thumb)
         } else {
+            let h = self.seek_h_np.get();
             self.seek_w_np.set(width);
             if self.seek_px_np.replace(q) != q {
-                self.lives.seek_np.set([0.0, 0.0, fill_w, 4.0]);
+                self.lives.seek_np.set([0.0, 0.0, fill_w, h]);
                 self.lives.seek_np_thumb.set([thumb_x, 0.0, 12.0, 12.0]);
             }
             (&self.lives.seek_np, &self.lives.seek_np_thumb)
@@ -209,10 +238,20 @@ impl State {
                     self.player.dur_ms = d.as_millis() as u64;
                 }
             }
-            e.spectrum(&mut self.spectrum);
-            self.level = e.level();
-            self.tone = e.tone();
-            self.drive = e.drive();
+            if self.needs_audio_analysis() {
+                if self.now - self.last_fft_at >= 1.0 / 32.0 || self.last_fft_at > self.now {
+                    self.last_fft_at = self.now;
+                    e.spectrum(&mut self.spectrum);
+                    self.level = e.level();
+                    self.tone = e.tone();
+                    self.drive = e.drive();
+                }
+            } else if self.level > 0.0 || self.spectrum.iter().any(|&v| v > 0.0) {
+                self.spectrum = [0.0; 32];
+                self.level = 0.0;
+                self.tone = ym_audio::Tone::default();
+                self.drive = ym_audio::Drive::default();
+            }
             // Defer prefetching the next track until the final 18 s so two live streams never
             // compete for bandwidth or hold extra temporary files for the whole track.
             if playing
@@ -233,7 +272,9 @@ impl State {
                     changed = true;
                 }
             }
-            self.simulate_spectrum(running, dt);
+            if self.active_screen() {
+                self.simulate_spectrum(running, dt);
+            }
         }
         if let Some(data) = &self.player.stream_data {
             let b = data.buffered_frac();
@@ -242,9 +283,14 @@ impl State {
                 changed = true;
             }
         }
-        self.sync_lives();
+        if self.active_screen() || self.mini_open {
+            self.sync_lives();
+        }
 
-        if let Load::Ready(l) = &self.lyrics.lyrics {
+        if self.active_screen()
+            && self.np_open
+            && let Load::Ready(l) = &self.lyrics.lyrics
+        {
             let active = l.active(self.lyric_ms());
             if active != self.lyrics.active {
                 self.lyrics.active = active;

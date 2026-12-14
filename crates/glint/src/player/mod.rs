@@ -59,28 +59,50 @@ impl State {
         if self.player.engine.is_some() {
             return true;
         }
-        let Some(app) = self.app.clone() else { return false };
-        match Engine::new(move |ev| {
-            let app = app.clone();
-            app.update(move |s, tx| {
-                let was = s.track_mark();
-                s.on_audio_event(ev);
-                s.animate_if_moved(tx, &was);
-            });
-        }) {
-            Ok(engine) => {
-                engine.set_volume(taper(self.player.volume));
-                engine.set_eq(&self.player.eq);
-                self.player.engine = Some(engine);
-                true
-            }
-            Err(_) => {
-                self.player.engine_failed = true;
-                let text = self.tr(S::NoAudioDevice);
-                self.toast(text);
-                false
-            }
+        if self.player.engine_init {
+            return false;
         }
+        let Some(app) = self.app.clone() else { return false };
+        self.player.engine_init = true;
+        self.job(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    Engine::new(move |ev| {
+                        let app = app.clone();
+                        app.update(move |s, tx| {
+                            let was = s.track_mark();
+                            s.on_audio_event(ev);
+                            s.animate_if_moved(tx, &was);
+                        });
+                    })
+                })
+                .await
+                .ok()
+                .and_then(Result::ok)
+            },
+            |s, _, engine| {
+                s.player.engine_init = false;
+                if let Some(engine) = engine {
+                    engine.set_volume(taper(s.player.volume));
+                    engine.set_eq(&s.player.eq);
+                    if let Some(p) = s.player.pending_load.take()
+                        && p.token == s.player.token
+                    {
+                        engine.load(p.token, p.data, p.hint, s.player.playing, p.start);
+                    }
+                    s.player.engine = Some(engine);
+                    if s.player.sim_started {
+                        s.prefetch_next();
+                    }
+                } else {
+                    s.player.engine_failed = true;
+                    s.player.pending_load = None;
+                    let text = s.tr(S::NoAudioDevice);
+                    s.toast(text);
+                }
+            },
+        );
+        false
     }
 
     fn rand(&mut self) -> u64 {
@@ -100,8 +122,19 @@ impl State {
         items
     }
 
-    /// Replaces the queue with `tracks` and starts at `start`.
+    /// Replaces the queue with `tracks` and starts at `start` (allowing a disliked track when
+    /// explicitly chosen by the user).
     pub fn play_queue(&mut self, tracks: Vec<Track>, start: usize, source: Source) {
+        self.play_queue_inner(tracks, start, source, true);
+    }
+
+    /// Replaces the queue with `tracks` and starts at the first non-disliked track from `start`
+    /// (used when starting an album, playlist, wave, or list playback as a whole).
+    pub fn play_queue_skip_disliked(&mut self, tracks: Vec<Track>, start: usize, source: Source) {
+        self.play_queue_inner(tracks, start, source, false);
+    }
+
+    fn play_queue_inner(&mut self, tracks: Vec<Track>, start: usize, source: Source, allow_disliked_start: bool) {
         let start = tracks.iter().take(start).filter(|t| self.track_playable(t)).count();
         let tracks: Vec<Track> = tracks.into_iter().filter(|t| self.track_playable(t)).collect();
         if tracks.is_empty() {
@@ -109,7 +142,15 @@ impl State {
             self.toast(text);
             return;
         }
-        let start = start.min(tracks.len() - 1);
+        let mut start = start.min(tracks.len() - 1);
+        if !allow_disliked_start
+            && self.is_disliked(&tracks[start].id)
+            && let Some(i) = (start + 1..tracks.len())
+                .chain(0..start)
+                .find(|&i| !self.is_disliked(&tracks[i].id))
+        {
+            start = i;
+        }
         self.playing_from = None;
         self.player.resume_ms = None;
         self.player.wave_advance_pending = false;
@@ -171,6 +212,7 @@ impl State {
         self.player.next_stream_data = None;
         self.player.next_loading = None;
         self.player.stream_data = None;
+        self.player.pending_load = None;
         self.player.buffered_frac = 0.0;
         if let Some(e) = &self.player.engine {
             e.unqueue();
@@ -267,6 +309,13 @@ impl State {
                     && let Some(e) = &self.player.engine
                 {
                     e.load(token, a.data.clone(), hint(a.ext, dur), playing, Duration::from_millis(start_ms));
+                } else if self.player.engine_init {
+                    self.player.pending_load = Some(crate::app::PendingLoad {
+                        token,
+                        data: a.data.clone(),
+                        hint: hint(a.ext, dur),
+                        start: Duration::from_millis(start_ms),
+                    });
                 }
                 if self.settings.stage.waveform {
                     self.measure_waveform(a.data, a.ext, dur);
@@ -330,15 +379,38 @@ impl State {
         );
     }
 
+    pub(super) fn next_playable_index(&self, from: usize, wrap: bool) -> Option<usize> {
+        let q = &self.player.queue;
+        if let Some(j) = (from + 1..q.len()).find(|&j| !self.is_disliked(&q[j].id)) {
+            return Some(j);
+        }
+        if wrap {
+            return (0..from.min(q.len())).find(|&j| !self.is_disliked(&q[j].id));
+        }
+        None
+    }
+
+    pub(super) fn prev_playable_index(&self, from: usize, wrap: bool) -> Option<usize> {
+        let q = &self.player.queue;
+        if let Some(j) = (0..from.min(q.len())).rev().find(|&j| !self.is_disliked(&q[j].id)) {
+            return Some(j);
+        }
+        if wrap && from + 1 < q.len() {
+            return (from + 1..q.len()).rev().find(|&j| !self.is_disliked(&q[j].id));
+        }
+        None
+    }
+
     fn next_downloaded(&self) -> Option<usize> {
         let cur = self.player.index?;
-        (cur + 1..self.player.queue.len()).find(|&i| matches!(self.downloads.get(&self.player.queue[i].id), Some(DownloadState::Done)))
+        (cur + 1..self.player.queue.len())
+            .find(|&i| !self.is_disliked(&self.player.queue[i].id) && matches!(self.downloads.get(&self.player.queue[i].id), Some(DownloadState::Done)))
     }
 
     fn skip_failed(&mut self) {
         let cur = self.player.index.unwrap_or(0);
-        if cur + 1 < self.player.queue.len() {
-            self.play_index(cur + 1);
+        if let Some(ni) = self.next_playable_index(cur, false) {
+            self.play_index(ni);
         } else {
             self.player.playing = false;
         }
@@ -349,9 +421,8 @@ impl State {
         let i = p.index?;
         match p.repeat {
             Repeat::One => Some(i),
-            _ if i + 1 < p.queue.len() => Some(i + 1),
-            Repeat::All if !p.queue.is_empty() => Some(0),
-            _ => None,
+            Repeat::All => self.next_playable_index(i, true),
+            Repeat::Off => self.next_playable_index(i, false),
         }
     }
 
@@ -436,8 +507,19 @@ impl State {
                         self.player.dur_ms = t.duration_ms.unwrap_or(0);
                         self.on_track_changed(&t);
                     }
-                    self.wave_event(WaveEvent::TrackStarted, 0.0);
-                    self.prefetch_next();
+                    if self.sleep_end_of_track {
+                        self.sleep_end_of_track = false;
+                        self.player.playing = false;
+                        self.playback_dirty = true;
+                        if let Some(e) = &self.player.engine {
+                            e.set_paused(true);
+                        }
+                        let text = self.tr(S::SleepPaused);
+                        self.toast(text);
+                    } else {
+                        self.wave_event(WaveEvent::TrackStarted, 0.0);
+                        self.prefetch_next();
+                    }
                 }
             }
             Event::Ended { token } => {
@@ -462,6 +544,18 @@ impl State {
     fn handle_end(&mut self) {
         let finished = self.player.dur_ms as f64 / 1000.0;
         self.wave_event(WaveEvent::TrackFinished, finished);
+        if self.sleep_end_of_track {
+            self.sleep_end_of_track = false;
+            self.player.playing = false;
+            self.player.pos_ms = 0;
+            self.playback_dirty = true;
+            if let Some(e) = &self.player.engine {
+                e.stop();
+            }
+            let text = self.tr(S::SleepPaused);
+            self.toast(text);
+            return;
+        }
         match self.next_index() {
             Some(i) => self.play_index(i),
             None => {

@@ -80,7 +80,8 @@ pub struct Client {
 
 impl Client {
     pub fn new() -> Result<Client> {
-        let http = reqwest::Client::builder()
+        #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
+        let mut builder = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(30))
             .pool_idle_timeout(Duration::from_secs(60))
@@ -98,8 +99,16 @@ impl Client {
                 } else {
                     attempt.stop()
                 }
-            }))
-            .build()?;
+            }));
+        #[cfg(target_os = "android")]
+        {
+            let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+                .iter()
+                .map(|cert| reqwest::Certificate::from_der(cert.as_ref()))
+                .collect::<reqwest::Result<Vec<_>>>()?;
+            builder = builder.tls_certs_only(roots);
+        }
+        let http = builder.build()?;
         let spicy_key = std::env::var("SPICY_LYRICS_API_KEY").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
         Ok(Client {
             inner: Arc::new(Inner {

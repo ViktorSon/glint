@@ -83,17 +83,24 @@ pub(crate) struct SourceCtl {
     pub joins: AtomicU32,
     /// The source ran out of audio on its own (and had nothing it could join).
     pub finished: AtomicBool,
+    /// Wakes the engine thread when `joins` or `finished` changes.
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl SourceCtl {
-    pub fn new() -> SourceCtl {
+    pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> SourceCtl {
         SourceCtl {
             stop: AtomicBool::new(false),
             stop_fade_secs: AtomicU32::new(FADE_SECS.to_bits()),
             next: Mutex::new(None),
             joins: AtomicU32::new(0),
             finished: AtomicBool::new(false),
+            wake,
         }
+    }
+
+    pub fn notify(&self) {
+        (self.wake)();
     }
 
     pub fn lock_next(&self) -> std::sync::MutexGuard<'_, Option<Track>> {
@@ -362,7 +369,7 @@ impl DecodeAhead {
                         if worker_ctl.closed.load(Ordering::Acquire) {
                             return;
                         }
-                        thread::park_timeout(Duration::from_millis(150));
+                        thread::park();
                     }
                 }
             })
@@ -619,6 +626,7 @@ impl Playback {
                 self.shared.dur_us.store(self.cur.duration.map_or(0, |d| d.as_micros() as u64), Ordering::Relaxed);
                 self.publish_position();
                 self.ctl.joins.fetch_add(1, Ordering::Release);
+                self.ctl.notify();
                 true
             }
             other => {
@@ -664,6 +672,7 @@ impl Playback {
                     FrameRead::Eof => {
                         if !self.join_next() {
                             self.ctl.finished.store(true, Ordering::Release);
+                            self.ctl.notify();
                             return false;
                         }
                         self.buffering = false;
@@ -690,6 +699,7 @@ impl Playback {
                 FrameRead::Eof => {
                     if !self.join_next() {
                         self.ctl.finished.store(true, Ordering::Release);
+                        self.ctl.notify();
                         return false;
                     }
                 }

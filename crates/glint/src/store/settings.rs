@@ -221,6 +221,8 @@ pub struct Settings {
     pub wave_tunes: std::collections::BTreeMap<String, WaveTune>,
     /// How My Wave's shape on Home looks.
     pub wave_look: WaveLook,
+    /// Flexible visual customization for the Home / My Wave player.
+    pub home_look: HomePlayerLook,
     /// A tray icon with the transport controls in its menu.
     pub show_tray: bool,
     /// Look for a newer version on GitHub when Glint starts (nothing is installed unasked).
@@ -296,13 +298,14 @@ impl Default for Settings {
             wave: "onyourwave".into(),
             wave_tunes: std::collections::BTreeMap::new(),
             wave_look: WaveLook::default(),
+            home_look: HomePlayerLook::default(),
             show_tray: true,
             auto_update: true,
             logging: true,
             close_to_tray: false,
             autostart: false,
             autostart_hidden: true,
-            butterflies: true,
+            butterflies: false,
             butterfly_count: 3,
             word_lyrics: true,
             fkcensor: true,
@@ -345,6 +348,7 @@ impl Settings {
         self.pinned.truncate(24);
         crate::keys::sanitize(&mut self.keys);
         self.wave_look = WaveLook { form: if self.wave_look.form < WAVE_FORMS { self.wave_look.form } else { 0 }, print: self.wave_look.print.min(WAVE_PRINTS - 1) };
+        self.home_look = self.home_look.sanitized();
         self.wave_tunes.retain(|id, t| {
             *t = t.sanitized();
             *t != WaveTune::of(id)
@@ -417,4 +421,44 @@ const WAVE_PRINTS: u8 = 4;
 pub struct WaveLook {
     pub form: u8,
     pub print: u8,
+}
+
+
+/// Version 3 restores dark frosted glass (`0`) as the default Home control bar surface.
+const HOME_LOOK_V: u8 = 3;
+
+/// Flexible appearance customization for the Home / My Wave player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomePlayerLook {
+    /// Cover scale: 0 compact, 1 medium (default), 2 large.
+    pub cover_size: u8,
+    /// Control bar surface: 0 dark frosted glass (default), 1 minimal, 2 solid matte.
+    pub bar_style: u8,
+    /// Show peeking side covers of previous/next tracks on mobile Home.
+    pub show_peek: bool,
+    /// Show the subtle full-height progress fill inside the Home player control bar.
+    pub show_progress: bool,
+    /// Show the bottom My Waves arc selector on mobile Home.
+    pub show_waves: bool,
+    /// Which defaults this look was saved against (`HOME_LOOK_V`).
+    #[serde(default)]
+    pub v: u8,
+}
+
+impl Default for HomePlayerLook {
+    fn default() -> Self {
+        Self { cover_size: 1, bar_style: 0, show_peek: true, show_progress: true, show_waves: true, v: HOME_LOOK_V }
+    }
+}
+
+impl HomePlayerLook {
+    pub fn sanitized(self) -> Self {
+        let bar_style = if self.v < HOME_LOOK_V && self.bar_style == 1 {
+            0
+        } else {
+            self.bar_style.min(2)
+        };
+        Self { cover_size: self.cover_size.min(2), bar_style, v: HOME_LOOK_V, ..self }
+    }
 }

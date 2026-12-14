@@ -45,6 +45,7 @@ impl Rng {
 }
 
 /// What a shape is (the shader's family numbers).
+#[expect(dead_code, reason = "shader family ids matched in mood.wgsl and outline.rs")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
     /// Ribbons of light flowing across a dithered gradient (it fills its box): a wave card.
@@ -52,14 +53,12 @@ pub enum Family {
     /// Stage Home My Wave: 3D-textured fluid wave backdrop.
     Liquid = 19,
     /// A rounder, calmer pebble of the same liquid.
-    #[expect(dead_code, reason = "shader family id matched in mood.wgsl and outline.rs")]
     Pebble = 20,
     // The pictures of the moods, in the same printed liquid, each drawn a little differently for
     // every seed.
     /// A heart, its lobes uneven, beating slowly.
     Heart = 9,
     /// A lightning bolt that crackles now and then.
-    #[expect(dead_code, reason = "shader family id matched in mood.wgsl and outline.rs")]
     Bolt = 10,
     /// A crescent moon.
     Moon = 11,
@@ -73,6 +72,7 @@ pub enum Family {
     Sun = 15,
 }
 
+#[expect(dead_code, reason = "shape geometry mirrors mood.wgsl")]
 impl Family {
     /// How far the shape reaches out from its middle along either axis, in its own units, at the
     /// worst its seed and sway can make it (as `shape_ext` in the shader). Measured, not guessed:
@@ -94,10 +94,12 @@ impl Family {
 
 /// Points kept clear between a shape's furthest reach and its box: the ring of the chosen one
 /// stands 4.5 out and is 1.3 thick either side, and the slot cuts off at the box (`shape_r`).
+#[expect(dead_code, reason = "used by blobs::radius")]
 const SHAPE_MARGIN: f32 = 8.5;
 
 /// The radius (points) `fs_shape` draws a shape of a `side` box about, so a shape's place before
 /// the compositor is up can be the same circle.
+#[expect(dead_code, reason = "mirrors shape_r in mood.wgsl")]
 pub fn radius(family: Family, side: f32) -> f32 {
     match family {
         Family::Liquid => side * 0.40,
@@ -315,6 +317,7 @@ fn cpu_wave_aura_pixels(seed: f32, form: u8, hue: f32, sat_scale: f32, hovered: 
 
 /// Pre-renders a Home garden shape into a cached CPU `Pixels` texture when GPU shaders are off,
 /// reusing the exact SDFs from `ui::outline`.
+#[expect(dead_code, reason = "CPU fallback for blobs::shape")]
 fn cpu_shape_pixels(family: Family, form: u8, seed: f32, hue: f32, look: Look, side: f32) -> Pixels {
     let light = th::light();
     let px_side = (side.round() as u32).clamp(48, 220);
@@ -490,6 +493,7 @@ pub fn wave_aura(key: impl Into<String>, seed: f32, fill: Fill, sat_scale: f32, 
 }
 
 /// One shape filling a `w` by `h` box.
+#[expect(dead_code, reason = "general shape builder for mood.wgsl")]
 pub fn shape(key: impl Into<String>, family: Family, seed: f32, fill: Fill, look: Look, w: f32, h: f32) -> El {
     let key: String = key.into();
     let base = el().key(key).w(w).h(h).transition(Transition::none());

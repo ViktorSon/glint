@@ -1,5 +1,6 @@
 //! CPU evaluation of the shape signed-distance fields (used when pre-rendering shapes with
 //! GPU shaders disabled).
+#![expect(dead_code, reason = "CPU SDFs mirror mood.wgsl shape families")]
 
 use super::blobs::Family;
 

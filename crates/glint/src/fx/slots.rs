@@ -197,15 +197,17 @@ impl Gfx {
             let d = i.uv;
             match kind {
                 FIELD => {
+                    let login = ctx.st.session == crate::app::Session::LoggedOut;
                     let mut u = base(i, k, ctx.pass_size, ctx.srgb, 0.0, 0.0, true);
-                    u.misc[2] = self.field_t;
+                    u.misc[2] = if login { ctx.t } else { self.field_t };
                     u.p0 = [if theme::light() { 0.09 } else { 0.12 }, 1.0, self.smooth.level, self.smooth.beat];
+                    u.p1 = if login { [1.0, (ctx.st.home_seed % 97) as f32 * 0.37, 0.0, 0.0] } else { [0.0; 4] };
                     u.tint = rgb4(ctx.canvas, 1.0);
                     u.ink = rgb4(ctx.ink, 0.0);
                     let u = gpu.stage(ctx.device, &u);
                     self.jobs.push((n as u32, Job { pipe: Pipe::Field, u, region: None, tag: 0, shared: false }));
-                    summary.audio_reactive = true;
-                    summary.moving |= ctx.playing_level && !ctx.reduced;
+                    summary.audio_reactive = !login;
+                    summary.moving |= (login || ctx.playing_level) && !ctx.reduced;
                 }
                 GLASS => {
                     let s = &SPECS[(variant as usize).min(SPECS.len() - 1)];

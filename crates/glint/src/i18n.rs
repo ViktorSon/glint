@@ -349,21 +349,24 @@ strings! {
     QueueCleared => "Queue cleared", "Очередь очищена";
     // login
     Welcome => "Sign in to Glint", "Вход в Glint";
-    LoginLead => "An unofficial Yandex Music client.", "Неофициальный клиент Яндекс Музыки.";
-    LoginStep1 => "Sign in to your Yandex account in the browser", "Войдите в аккаунт Яндекса в браузере";
-    LoginStep2 => "Paste the page address or token", "Вставьте адрес страницы или токен";
-    OpenYandex => "Open Yandex sign-in", "Открыть страницу входа Яндекса";
-    CopyLoginLink => "Copy the sign-in link", "Скопировать ссылку для входа";
+    LoginLead => "Unofficial Yandex Music client", "Неофициальный клиент Яндекс Музыки";
+    LoginStep1 => "Open Yandex and sign in to your account", "Откройте Яндекс и войдите в свой аккаунт";
+    LoginStep2 => "Copy the full address from the browser bar", "Скопируйте адрес открывшейся страницы из строки браузера";
+    LoginStep2Note => "After sign-in, the address bar will contain #access_token=...", "После входа в адресной строке появится #access_token=...";
+    LoginStep3 => "Paste the address below and sign in", "Вставьте скопированную ссылку сюда";
+    TokenReady => "Token detected", "Токен распознан";
+    OpenYandex => "Open Yandex", "Открыть Яндекс";
+    CopyLoginLink => "Copy link", "Скопировать ссылку";
     Paste => "Paste", "Вставить";
-    TokenHint => "Paste the redirect URL or token", "Вставьте адрес или токен";
+    TokenHint => "Paste the redirect URL or token", "Вставьте ссылку или токен";
     ShowToken => "Show token", "Показать токен";
     HideToken => "Hide token", "Скрыть токен";
     SignIn => "Sign in", "Войти";
     SigningIn => "Signing in…", "Выполняется вход…";
     BadToken => "Couldn't read the token. Copy the full address from the browser after signing in.", "Не удалось прочитать токен. Скопируйте адрес из браузера целиком после входа.";
     TokenRejected => "Yandex didn't accept this token. Sign in again and paste the new address.", "Яндекс не принял этот токен. Войдите заново и вставьте новый адрес.";
-    PrivacyNote => "The token is encrypted on this computer and sent only to Yandex servers.", "Токен шифруется на этом компьютере и передаётся только на серверы Яндекса.";
-    PrivacyNoteFile => "The token is stored in a private file and sent only to Yandex servers.", "Токен хранится в файле с доступом только для вас и передаётся только на серверы Яндекса.";
+    PrivacyNote => "Encrypted on this device and sent only to Yandex.", "Токен шифруется на устройстве и отправляется только на серверы Яндекса.";
+    PrivacyNoteFile => "Stored in a private file and sent only to Yandex.", "Токен хранится в приватном файле и отправляется только на серверы Яндекса.";
     SignOut => "Sign out", "Выйти";
     // settings
     Theme => "Theme", "Тема";

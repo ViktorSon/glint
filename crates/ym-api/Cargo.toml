@@ -30,3 +30,6 @@ reqwest = { workspace = true, features = ["native-tls"] }
 # build to the distribution it was made on.
 [target.'cfg(not(windows))'.dependencies]
 reqwest = { workspace = true, features = ["rustls"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1"

@@ -1,6 +1,6 @@
 [package]
 name = "glint-update"
-description = "Looks for a newer Glint among the GitHub releases, downloads it and puts it in place."
+description = "Self-updater for Glint built on rune-update."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,17 +11,12 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-reqwest = { workspace = true, features = ["json", "system-proxy"] }
+rune-update.workspace = true
 serde.workspace = true
-thiserror.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { workspace = true, features = ["json", "rustls", "system-proxy"] }
 sha2.workspace = true
-
-# TLS on Windows: the OS's own (SChannel), as in ym-api.
-[target.'cfg(windows)'.dependencies]
-reqwest = { workspace = true, features = ["native-tls"] }
-zip = { version = "9", default-features = false, features = ["deflate"] }
-
-# Everywhere else: rustls (aws-lc-rs, installed by reqwest), checked against the system's certificates, as in ym-api.
-[target.'cfg(not(windows))'.dependencies]
-reqwest = { workspace = true, features = ["rustls"] }
-
+thiserror.workspace = true
+webpki-root-certs = "1"

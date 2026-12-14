@@ -10,3 +10,9 @@ Thumbs.db
 token.bin
 settings.json
 window.json
+
+# Android release signing keys (never commit)
+*.jks
+*.keystore
+*.p12
+keystore.properties

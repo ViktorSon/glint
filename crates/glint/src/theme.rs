@@ -16,8 +16,18 @@ pub fn rgb(hex: u32) -> Color {
     Color { r: srgb_decode(((hex >> 16) & 255) as f32 / 255.0), g: srgb_decode(((hex >> 8) & 255) as f32 / 255.0), b: srgb_decode((hex & 255) as f32 / 255.0), a: 1.0 }
 }
 
+/// Signature crimson red for liked hearts across the entire app.
+pub fn like_red() -> Color {
+    rgb(0xff385c)
+}
+
 pub fn rgba(hex: u32, a: f32) -> Color {
     rgb(hex).alpha(a)
+}
+
+/// Scale an existing colour's alpha channel by `factor` (0..=1) instead of replacing it.
+pub fn fade(c: Color, factor: f32) -> Color {
+    c.alpha(c.a * factor.clamp(0.0, 1.0))
 }
 
 /// Floats in 0..1, sRGB.
@@ -41,14 +51,21 @@ pub fn light() -> bool {
     LIGHT.load(Ordering::Relaxed)
 }
 
-const DARK_CANVAS: u32 = 0x050505;
-const DARK_INK: u32 = 0xf2f2f1;
-const LIGHT_CANVAS: u32 = 0xf7f7f5;
-const LIGHT_INK: u32 = 0x1c1c1b;
+const DARK_CHROME: u32 = 0x050507;
+const DARK_CANVAS: u32 = 0x0c0d11;
+const DARK_INK: u32 = 0xffffff;
+const LIGHT_CHROME: u32 = 0xededf0;
+const LIGHT_CANVAS: u32 = 0xffffff;
+const LIGHT_INK: u32 = 0x161618;
 
 /// The page colour, as sRGB floats (the shaders want it that way).
 pub fn canvas() -> [f32; 3] {
     hex_to_f3(if light() { LIGHT_CANVAS } else { DARK_CANVAS })
+}
+
+/// Outer L-frame chrome (left sidebar and top header) behind the rounded main content stage.
+pub fn chrome_bg() -> Color {
+    rgb(if light() { LIGHT_CHROME } else { DARK_CHROME })
 }
 
 /// The text colour, as sRGB floats.
@@ -66,38 +83,109 @@ pub fn bg() -> Color {
 }
 
 pub fn text() -> Color {
-    rgb(ink_hex())
+    rgba(ink_hex(), 0.96)
 }
 /// Secondary text: what the first line is about, in a quieter voice.
 pub fn text2() -> Color {
-    rgba(ink_hex(), 0.62)
+    rgba(ink_hex(), if light() { 0.58 } else { 0.56 })
 }
 /// Tertiary: labels, timestamps, placeholders.
 pub fn text3() -> Color {
-    rgba(ink_hex(), 0.42)
+    rgba(ink_hex(), if light() { 0.38 } else { 0.36 })
 }
 /// The ink at strength `a`: the one tint behind buttons, rows and cards.
 pub fn veil(a: f32) -> Color {
     rgba(ink_hex(), a)
 }
 pub fn hairline() -> Color {
-    veil(0.08)
+    if light() { rgba(0x000000, 0.075) } else { rgba(0xffffff, 0.09) }
 }
-/// The card of a menu: pure neutral obsidian in dark mode, clean neutral alabaster in light mode.
+/// Solid fallback surface for popups that cannot blur.
 pub fn pop() -> Color {
-    rgb(if light() { 0xfafaf9 } else { 0x0c0c0d })
+    rgb(if light() { 0xfafafc } else { 0x101114 })
 }
-/// Lightweight neutral liquid-glass fill for inline buttons, fields, and badges.
+/// Soft translucent fill for borderless controls, pills, fields, and badges.
 pub fn glass_fill() -> Color {
-    if light() { rgba(0xffffff, 0.78) } else { rgba(0x131315, 0.78) }
+    if light() { rgba(0x000000, 0.055) } else { rgba(0xffffff, 0.07) }
 }
-/// Crisp specular hairline border for inline liquid-glass buttons and pills.
+/// Crisp specular hairline border for frosted glass overlays.
 pub fn glass_border() -> Color {
-    if light() { rgba(0x1c1c1b, 0.12) } else { rgba(0xffffff, 0.155) }
+    if light() { rgba(0x000000, 0.08) } else { rgba(0xffffff, 0.12) }
 }
-/// Subtle hover illumination for inline liquid-glass controls.
+/// Stronger specular border for active, selected, or primary glass overlays.
+pub fn glass_border_strong() -> Color {
+    if light() { rgba(0x000000, 0.13) } else { rgba(0xffffff, 0.20) }
+}
+/// Subtle hover illumination for controls.
 pub fn glass_hover() -> Color {
-    if light() { rgba(0x1c1c1b, 0.055) } else { rgba(0xffffff, 0.095) }
+    if light() { rgba(0x000000, 0.085) } else { rgba(0xffffff, 0.11) }
+}
+/// Pressed illumination for controls.
+pub fn glass_press() -> Color {
+    if light() { rgba(0x000000, 0.125) } else { rgba(0xffffff, 0.16) }
+}
+/// Frosted dark-glass tint for sheets, dialogs, and modals over `sheet_blur()`.
+pub fn sheet_fill(alpha: f32) -> Color {
+    let a = alpha.clamp(0.0, 1.0);
+    if light() { rgba(0xf7f7fa, 0.80 * a) } else { rgba(0x111216, 0.72 * a) }
+}
+/// Hairline rim for frosted sheets and modals.
+pub fn sheet_border(alpha: f32) -> Color {
+    let a = alpha.clamp(0.0, 1.0);
+    if light() { rgba(0x000000, 0.085 * a) } else { rgba(0xffffff, 0.145 * a) }
+}
+/// Backdrop blur chain for sheets, modals, and details panels.
+pub fn sheet_blur() -> rune::BackdropBlur {
+    if light() {
+        rune::BackdropBlur::new(34.0).saturate(1.40).contrast(1.02)
+    } else {
+        rune::BackdropBlur::new(40.0).saturate(1.75).contrast(1.04)
+    }
+}
+/// Frosted glass tint for popovers, context menus, and the volume capsule.
+pub fn menu_fill(alpha: f32) -> Color {
+    let a = alpha.clamp(0.0, 1.0);
+    if light() { rgba(0xf8f8fb, 0.84 * a) } else { rgba(0x111216, 0.74 * a) }
+}
+/// Hairline rim for frosted popovers and context menus.
+pub fn menu_border(alpha: f32) -> Color {
+    let a = alpha.clamp(0.0, 1.0);
+    if light() { rgba(0x000000, 0.095 * a) } else { rgba(0xffffff, 0.155 * a) }
+}
+/// Translucent fill for grouped blocks inside sheets and settings.
+pub fn block_fill() -> Color {
+    if light() { rgba(0x000000, 0.035) } else { rgba(0xffffff, 0.045) }
+}
+/// Raised surface fill for active option rows inside sheets and dialogs.
+pub fn block_raised() -> Color {
+    if light() { rgba(0x000000, 0.065) } else { rgba(0xffffff, 0.095) }
+}
+/// Subtle border around grouped blocks where contrast needs an edge.
+pub fn block_border() -> Color {
+    if light() { rgba(0x000000, 0.06) } else { rgba(0xffffff, 0.08) }
+}
+/// Hairline divider inside grouped content blocks and menus.
+pub fn block_sep() -> Color {
+    if light() { rgba(0x000000, 0.065) } else { rgba(0xffffff, 0.075) }
+}
+/// Circular/pill dark frosted chip fill for close, back, and floating utility actions.
+pub fn chip_fill(alpha: f32) -> Color {
+    let a = alpha.clamp(0.0, 1.0);
+    if light() { rgba(0xffffff, 0.78 * a) } else { rgba(0x0c0d11, 0.66 * a) }
+}
+/// Hover fill for circular/pill frosted chips.
+pub fn chip_hover() -> Color {
+    if light() { rgba(0xffffff, 0.92) } else { rgba(0x181a22, 0.78) }
+}
+/// Border for circular/pill frosted chips.
+pub fn chip_border(alpha: f32) -> Color {
+    let a = alpha.clamp(0.0, 1.0);
+    if light() { rgba(0x000000, 0.09 * a) } else { rgba(0xffffff, 0.13 * a) }
+}
+/// Dimming scrim behind modals and bottom sheets.
+pub fn scrim(alpha: f32) -> Color {
+    let a = alpha.clamp(0.0, 1.0);
+    rgba(0x000000, (if light() { 0.24 } else { 0.54 }) * a)
 }
 /// A solid that stands out from the page: the primary button's fill.
 pub fn solid() -> Color {
@@ -105,7 +193,7 @@ pub fn solid() -> Color {
 }
 /// Text on a `solid()`.
 pub fn on_solid() -> Color {
-    rgb(if light() { LIGHT_CANVAS } else { DARK_CANVAS })
+    rgb(if light() { 0xffffff } else { 0x0a0b0e })
 }
 
 // ---- the accent --------------------------------------------------------------------------------
@@ -159,7 +247,7 @@ impl Pal {
 
 // ---- type --------------------------------------------------------------------------------------
 
-pub const SANS: Family = Family::Named("Mustica Pro");
+pub const SANS: Family = Family::Named("Onest");
 pub const DISPLAY: Family = Family::Named("Cormorant");
 
 /// Cormorant's weight wherever it is used.
@@ -174,10 +262,8 @@ const fn display(size: f32, lh: f32) -> TextStyle {
 
 /// The name at the head of a release, a playlist or an artist: the sans, tight and balanced, and a
 /// size smaller for a narrow window.
-pub const RELEASE: TextStyle = TextStyle::new(30.0, 600.0).family(SANS).tracking(-0.65).lh(36.0);
-pub const RELEASE_S: TextStyle = TextStyle::new(25.0, 600.0).family(SANS).tracking(-0.45).lh(31.0);
-/// The name in the details card, and at the head of the queue.
-pub const SHEET_TITLE: TextStyle = TextStyle::new(22.0, 600.0).family(SANS).tracking(-0.4).lh(28.0);
+pub const RELEASE: TextStyle = TextStyle::new(32.0, 700.0).family(SANS).tracking(-0.75).lh(37.0);
+pub const RELEASE_S: TextStyle = TextStyle::new(25.0, 700.0).family(SANS).tracking(-0.5).lh(30.0);
 /// Who made it, under that name.
 pub const BYLINE_M: TextStyle = TextStyle::new(14.5, 450.0).family(SANS).lh(20.0);
 /// A page's title (Home's greeting, a root page).
@@ -195,7 +281,9 @@ pub const BODY_M: TextStyle = TextStyle::new(14.0, 500.0).family(SANS).lh(20.0);
 pub const SMALL: TextStyle = TextStyle::new(12.5, 400.0).family(SANS).lh(17.0);
 /// A card's name under its cover, and the artists under that: a size down from the list, and
 /// lighter, so a row of covers reads as pictures first.
+#[allow(dead_code)]
 pub const CARD_NAME: TextStyle = TextStyle::new(13.5, 450.0).family(SANS).lh(18.0);
+#[allow(dead_code)]
 pub const CARD_BY: TextStyle = TextStyle::new(12.0, 400.0).family(SANS).lh(16.0);
 /// The line under a title, and longer reading (an artist's story).
 pub const LEAD: TextStyle = TextStyle::new(15.5, 400.0).family(SANS).lh(24.0);

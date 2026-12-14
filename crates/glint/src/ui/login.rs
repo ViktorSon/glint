@@ -19,8 +19,10 @@ pub fn page(s: &State) -> El {
     let p = s.pal();
     let lang = s.lang;
     let busy = s.login.busy;
-    let w = s.win_w.get().max(960.0);
-    let wide = w >= 1080.0;
+    let w = s.win_w.get().max(320.0);
+    let mobile = kit::is_mobile();
+    let wide = !mobile && w >= 1080.0;
+    let card_w = if mobile { (w - 32.0).clamp(280.0, 420.0) } else { 420.0 };
 
     let mut field = text_input(&s.login.token, th::BODY)
         .key("token")
@@ -40,13 +42,14 @@ pub fn page(s: &State) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h(kit::BTN_H)
-        .pl(14.0)
-        .pr(2.0)
+        .pl(16.0)
+        .pr(4.0)
         .items_center()
         .radius(kit::FIELD_R)
+        .continuous_corners()
         .clip_rounded(kit::FIELD_R)
-        .fill(veil(0.05))
-        .border(1.0, veil(0.11))
+        .fill(th::glass_fill())
+        .border(1.0, th::glass_border())
         .child(field.mr(4.0))
         .child(kit::ibtn("paste-token", &icons::PASTE, 16.0, 32.0, th::text3(), S::Paste.get(lang)).on_press(|_s: &mut State, tx: &mut Tx| {
             tx.read_clipboard(|s: &mut State, content, _| {
@@ -106,8 +109,16 @@ pub fn page(s: &State) -> El {
         }),
     );
 
+    let card_r = if mobile { 28.0 } else { 32.0 };
     let card_tr = Transition::asymmetric(Transition::offset(0.0, 14.0), Transition::none()).springs(th::PAGE_IN);
-    let mut card = col().key("login-card").w(420.0).padding(28.0).transition(card_tr).child(kit::glass(Glass::Card, 28.0));
+    let mut card = col()
+        .key("login-card")
+        .w(card_w)
+        .padding(if mobile { 22.0 } else { 28.0 })
+        .radius(card_r)
+        .continuous_corners()
+        .transition(card_tr)
+        .child(kit::glass(Glass::Card, card_r));
     if !wide {
         card = card
             .child(label(S::Welcome.get(lang), th::H1, th::text()).wrap().w_full())
@@ -132,7 +143,7 @@ pub fn page(s: &State) -> El {
         .child(cluster(s))
         .child(kit::rise(label(S::Welcome.get(lang), th::TITLE, th::text()).wrap().w_full(), 1))
         .child(kit::rise(label(S::LoginLead.get(lang), th::LEAD, th::text2()).wrap().w_full(), 2));
-    let mut r = row().key("login-row").absolute(0.0, 0.0).w_full().h_full().center().gap(96.0).cursor(Cursor::Default).transition(Transition::none());
+    let mut r = row().key("login-row").absolute(0.0, 0.0).w_full().h_full().pt(kit::safe_top()).pb(kit::safe_bottom().max(kit::keyboard_inset())).center().gap(96.0).cursor(Cursor::Default).transition(Transition::none());
     if wide {
         r = r.child(welcome);
     }

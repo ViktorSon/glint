@@ -12,7 +12,9 @@ pub mod mini;
 pub mod np;
 mod np_icons;
 mod outline;
-mod pages;
+pub(crate) mod pages;
+
+pub use pages::take_hscroll_dirty;
 pub mod settings;
 mod shapes;
 mod shell;

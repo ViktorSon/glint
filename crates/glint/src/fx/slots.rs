@@ -23,6 +23,7 @@ pub enum Glass {
     /// A small button or chip.
     Chip = 2,
     /// A menu or popover: a deep, quiet frost with hardly any rim.
+    #[allow(dead_code)]
     Menu = 3,
 }
 
@@ -46,14 +47,14 @@ struct Spec {
 }
 
 const SPECS: [Spec; 4] = [
-    // Dock: deep obsidian smoked liquid glass with bright directional corner specular rim.
-    Spec { refr: 9.5, edge: 18.0, chroma: 0.12, blur: 22.0, sat: 1.22, ambient: 0.032, spec: 0.19, spec_exp: 18.0, rim: 0.13, rim_w: 1.25, tint: 0.64 },
-    // Card: floating obsidian liquid-glass card with soft bokeh bleed and crisp specular rim.
-    Spec { refr: 9.0, edge: 16.0, chroma: 0.11, blur: 26.0, sat: 1.26, ambient: 0.036, spec: 0.20, spec_exp: 18.0, rim: 0.14, rim_w: 1.25, tint: 0.56 },
-    // Chip: crisp obsidian circular buttons and eyebrow pills with clear luminous rim.
-    Spec { refr: 6.0, edge: 11.0, chroma: 0.08, blur: 14.0, sat: 1.20, ambient: 0.038, spec: 0.21, spec_exp: 16.0, rim: 0.14, rim_w: 1.2, tint: 0.62 },
-    // Menu: deep obsidian frost-black popover with wide bicubic blur and luminous liquid-glass rim.
-    Spec { refr: 4.5, edge: 12.0, chroma: 0.05, blur: 28.0, sat: 1.24, ambient: 0.028, spec: 0.18, spec_exp: 20.0, rim: 0.12, rim_w: 1.2, tint: 0.70 },
+    // Dock: deep dark frosted glass with smooth bokeh diffusion and subtle upper-arc rim.
+    Spec { refr: 6.0, edge: 15.0, chroma: 0.04, blur: 32.0, sat: 1.48, ambient: 0.032, spec: 0.13, spec_exp: 16.0, rim: 0.12, rim_w: 1.1, tint: 0.56 },
+    // Card: frosted dark glass media card with atmospheric bokeh bleed and clean rim.
+    Spec { refr: 5.5, edge: 15.0, chroma: 0.035, blur: 36.0, sat: 1.52, ambient: 0.036, spec: 0.14, spec_exp: 16.0, rim: 0.125, rim_w: 1.1, tint: 0.52 },
+    // Chip: dark frosted circular/pill controls (top buttons, close, source badge, Home controls).
+    Spec { refr: 4.0, edge: 10.0, chroma: 0.025, blur: 24.0, sat: 1.42, ambient: 0.032, spec: 0.14, spec_exp: 16.0, rim: 0.13, rim_w: 1.05, tint: 0.58 },
+    // Menu: deep frosted glass popover with wide velvety blur and subtle hairline rim.
+    Spec { refr: 3.5, edge: 12.0, chroma: 0.02, blur: 34.0, sat: 1.48, ambient: 0.028, spec: 0.11, spec_exp: 18.0, rim: 0.115, rim_w: 1.05, tint: 0.64 },
 ];
 
 pub(super) struct Job {
@@ -152,8 +153,14 @@ fn pyramid_tag(slot: u32, wanted: bool) -> u8 {
     if !wanted { 0 } else { 16 + (slot % 112) as u8 }
 }
 
-fn needed_levels(sigma: f32) -> u32 {
-    ((sigma / 1.58).max(1.0).log2().floor() as u32 + 2).max(1)
+pub(super) fn full_pass_region(pass: [u32; 2]) -> Option<Region> {
+    if pass[0] < 8 || pass[1] < 8 {
+        return None;
+    }
+    let dims = [pass[0].div_ceil(2).max(1), pass[1].div_ceil(2).max(1)];
+    let small = dims[0].min(dims[1]);
+    let levels = (u32::BITS - small.leading_zeros()).clamp(1, 6);
+    Some(Region { rect: [0.0, 0.0, (dims[0] * 2) as f32, (dims[1] * 2) as f32], dims, levels })
 }
 
 pub(super) fn ease_out(x: f32) -> f32 {
@@ -174,7 +181,8 @@ impl Gfx {
 
         let mut summary = SlotSummary { moving: false, ribbon_moving: false, morph_moving: false, flows: false, audio_reactive: false, shapes_present: false, bars_n: 0 };
         let mut morph_stepped = false;
-        let mut active_pyrs: Vec<(Region, u8)> = Vec::new();
+        let full_reg = full_pass_region(ctx.pass_size);
+        let prev_full = gpu.full_pyr_for(ctx.pass_size);
 
         for (n, i) in instances.iter().enumerate() {
             if i.params[1] != KIND_EFFECT {
@@ -206,54 +214,42 @@ impl Gfx {
                         continue;
                     }
                     let has_snap = !self.snaps.is_empty();
+                    let has_backdrop = has_snap || prev_full.is_some();
                     let is_light = theme::light();
-                    let (refr, chroma, blur) = if has_snap { (s.refr, s.chroma, s.blur) } else { (0.0, 0.0, 0.0) };
+                    let (refr, chroma, blur) = if has_backdrop { (s.refr, s.chroma, s.blur) } else { (0.0, 0.0, 0.0) };
                     let base_tint = if is_light {
                         match variant {
-                            0 => 0.74,
-                            1 => 0.72,
-                            2 => 0.66,
-                            _ => 0.76,
+                            0 => 0.68,
+                            1 => 0.66,
+                            2 => 0.62,
+                            _ => 0.72,
                         }
                     } else {
                         s.tint
                     };
-                    let tint = base_tint + 0.07 * hover + 0.12 * press;
+                    let tint = base_tint + 0.06 * hover + 0.10 * press;
                     let mut u = base(i, k, ctx.pass_size, ctx.srgb, ctx.t, 0.0, false);
-                    let reach = (refr + blur * 0.55).min(42.0) * k + 8.0 * k;
-                    let [x, y, w, h] = i.rect;
-                    let (region, tag, shared) = if has_snap && blur > 0.0 {
-                        let pw = ctx.pass_size[0] as f32;
-                        let ph = ctx.pass_size[1] as f32;
-                        let want =
-                            [(x - reach).floor().clamp(0.0, pw), (y - reach).floor().clamp(0.0, ph), (x + w + reach).ceil().clamp(0.0, pw), (y + h + reach).ceil().clamp(0.0, ph)];
-                        let need = needed_levels(blur * k);
-                        if let Some(&(pr, ptag)) =
-                            active_pyrs.iter().find(|(pr, _)| pr.rect[0] <= want[0] && pr.rect[1] <= want[1] && pr.rect[2] >= want[2] && pr.rect[3] >= want[3] && pr.levels >= need)
-                        {
-                            (Some(pr), ptag, true)
-                        } else if let Some(r) = Region::plan(want, ctx.pass_size, blur * k) {
-                            let tag = pyramid_tag(n as u32, true);
-                            active_pyrs.push((r, tag));
-                            (Some(r), tag, false)
-                        } else {
-                            (None, 0, false)
-                        }
+                    let (region, tag) = if has_snap {
+                        let snap_tag = 1 + ((self.snaps.len() - 1) % 8) as u8;
+                        (full_reg, snap_tag)
+                    } else if let Some((dims, rect, ptag)) = prev_full {
+                        let levels = (u32::BITS - dims[0].min(dims[1]).leading_zeros()).clamp(1, 6);
+                        (Some(Region { rect, dims, levels }), ptag)
                     } else {
-                        (None, 0, false)
+                        (None, 0)
                     };
                     if let Some(r) = &region {
                         u.region = r.rect;
                     }
-                    let sigma = if !has_snap {
+                    let sigma = if !has_backdrop {
                         -1.0
                     } else if region.is_some() {
                         blur * k
                     } else {
                         0.0
                     };
-                    let sat = if is_light { s.sat.min(0.95) } else { s.sat };
-                    let glass_tint = if is_light { [0.985, 0.988, 0.996] } else { [0.028, 0.031, 0.039] };
+                    let sat = if is_light { (s.sat * 0.85).clamp(1.0, 1.38) } else { s.sat };
+                    let glass_tint = if is_light { [0.978, 0.980, 0.988] } else { [0.042, 0.045, 0.054] };
                     u.p0 = [refr * k, s.edge * k, chroma, sigma];
                     u.p1 = [0.0, sat, 0.0, s.ambient];
                     u.p2 = [s.spec, s.spec_exp, s.rim, s.rim_w];
@@ -262,7 +258,7 @@ impl Gfx {
                     u.tint = rgb4(glass_tint, tint.clamp(0.0, 0.95));
                     u.ink = rgb4(ctx.ink, 0.0);
                     let u = gpu.stage(ctx.device, &u);
-                    self.jobs.push((n as u32, Job { pipe: Pipe::Glass, u, region, tag, shared }));
+                    self.jobs.push((n as u32, Job { pipe: Pipe::Glass, u, region, tag, shared: true }));
                 }
                 VEIL => {
                     if d[0] == 0.0 && d[1] == 0.0 {
@@ -278,9 +274,6 @@ impl Gfx {
                     u.tint = rgb4(ctx.canvas, 1.0);
                     let u = gpu.stage(ctx.device, &u);
                     let tag = pyramid_tag(n as u32, region.is_some());
-                    if let Some(r) = region {
-                        active_pyrs.push((r, tag));
-                    }
                     self.jobs.push((n as u32, Job { pipe: Pipe::Veil, u, region, tag, shared: false }));
                 }
                 MORPH => {
@@ -342,7 +335,6 @@ impl Gfx {
                 }
                 SNAP => {
                     // Snapshot slots only trigger backdrop capture; nothing is staged or drawn.
-                    active_pyrs.clear();
                     self.snaps.push(n as u32);
                 }
                 _ => {

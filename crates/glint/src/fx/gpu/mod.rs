@@ -22,7 +22,7 @@ pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const PYR_FMT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Frames a texture bind group or blur pyramid is kept after its last draw.
-const BIND_KEEP: u64 = 2;
+const BIND_KEEP: u64 = 4;
 
 /// Initial slot capacity of the shared dynamic uniform buffer (128 * 256 B = 32 KiB, fitting in
 /// a single 64 KiB D3D12 placed buffer allocation).
@@ -130,6 +130,9 @@ pub struct Gpu {
     /// The same for the first pass of a pyramid (`Down0`), by the backdrop view it reads.
     first_binds: Vec<(wgpu::TextureView, wgpu::BindGroup, u64)>,
     pyrs: HashMap<(u32, u32, u8), resources::Pyr>,
+    /// Most recent full-viewport blur pyramid `(dims, region_rect, tag)` kept across frames so
+    /// glass elements rendered inside isolated animation layers never drop backdrop blur.
+    pub(crate) last_full_pyr: Option<([u32; 2], [f32; 4], u8)>,
     frame: u64,
     size: [u32; 2],
     /// Frames handed to the queue and how many have finished on the GPU.
@@ -238,6 +241,7 @@ impl Gpu {
             binds: Vec::new(),
             first_binds: Vec::new(),
             pyrs: HashMap::new(),
+            last_full_pyr: None,
             frame: 0,
             size: [0, 0],
             submitted: 0,
@@ -257,6 +261,11 @@ impl Gpu {
         let keep = if self.size == size { BIND_KEEP } else { 1 };
         self.size = size;
         self.pyrs.retain(|_, p| frame - p.used < keep);
+        if let Some((dims, _, tag)) = self.last_full_pyr
+            && !self.pyrs.contains_key(&(dims[0], dims[1], tag))
+        {
+            self.last_full_pyr = None;
+        }
         self.binds.retain(|(_, _, _, used)| frame - *used < keep);
         self.first_binds.retain(|(_, _, used)| frame - *used < keep);
         self.submitted += 1;
@@ -320,10 +329,21 @@ impl Gpu {
         (len > 0).then_some((&self.ubuf, &self.shadow_bytes[..len]))
     }
 
+    /// Returns the most recent full-viewport blur pyramid if it still covers `pass` and lives in `pyrs`.
+    pub fn full_pyr_for(&self, pass: [u32; 2]) -> Option<([u32; 2], [f32; 4], u8)> {
+        let (dims, rect, tag) = self.last_full_pyr?;
+        if rect[2] >= pass[0] as f32 - 1.0 && rect[3] >= pass[1] as f32 - 1.0 && self.pyrs.contains_key(&(dims[0], dims[1], tag)) {
+            Some((dims, rect, tag))
+        } else {
+            None
+        }
+    }
+
     /// Moves uniform block `u` into an isolated layer's pass at `origin` in `size` device pixels.
-    /// When `no_backdrop` is true (glass drawn inside an isolated layer), disables backdrop
-    /// sampling (`sigma = -1.0`) so the frosted surface and rim still paint cleanly instead of disappearing.
-    pub fn upload_in_layer(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, u: usize, origin: [f32; 2], size: [u32; 2], no_backdrop: bool) -> usize {
+    /// For glass drawn inside an isolated layer, binds `layer_region` (the full-viewport blur
+    /// pyramid) so refraction and frosted blur stay intact through every fade, scale, and slide.
+    #[expect(clippy::too_many_arguments, reason = "GPU upload passes device/queue + layer rect geometry")]
+    pub fn upload_in_layer(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, u: usize, origin: [f32; 2], size: [u32; 2], is_glass: bool, layer_region: Option<[f32; 4]>) -> usize {
         let mut v = self.shadow.get(u).copied().unwrap_or_default();
         v.rect[0] -= origin[0];
         v.rect[1] -= origin[1];
@@ -332,9 +352,16 @@ impl Gpu {
         v.misc[1] = origin[1];
         v.view[0] = size[0] as f32;
         v.view[1] = size[1] as f32;
-        if no_backdrop {
-            v.p0[0] = 0.0;
-            v.p0[3] = -1.0;
+        if is_glass {
+            if let Some(reg) = layer_region {
+                v.region = reg;
+                if v.p0[3] <= 0.0 {
+                    v.p0[3] = 24.0 * v.misc[3].max(1.0);
+                }
+            } else {
+                v.p0[0] = 0.0;
+                v.p0[3] = -1.0;
+            }
             if v.p4[2] > 0.5 {
                 v.p4[0] -= origin[0];
                 v.p4[1] -= origin[1];

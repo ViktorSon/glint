@@ -181,7 +181,7 @@ struct CpuShapeKey {
     px_side: u32,
 }
 
-type CpuAuraKey = (u32, u8, u32, bool, bool);
+type CpuAuraKey = (u32, u8, u32, u8, bool, bool);
 
 thread_local! {
     static CPU_SHAPE_CACHE: RefCell<HashMap<CpuShapeKey, Pixels>> = RefCell::new(HashMap::new());
@@ -196,19 +196,22 @@ pub fn clear_cache() {
 
 /// Pre-rendered CPU fallback for the soft ragged layered fluid morph behind Stage Home when GPU
 /// shaders are off. Compact (220x220 = ~193 KB) and cached.
-fn cpu_wave_aura_pixels(seed: f32, form: u8, hue: f32, hovered: bool) -> Pixels {
+fn cpu_wave_aura_pixels(seed: f32, form: u8, hue: f32, sat_scale: f32, hovered: bool) -> Pixels {
     let light = th::light();
     let hue_q = (hue.rem_euclid(360.0) * 2.0).round() as u32;
-    let key = (seed.to_bits(), form, hue_q, hovered, light);
+    let s = sat_scale.clamp(0.0, 1.0);
+    let sat_q = (s * 32.0).round() as u8;
+    let key = (seed.to_bits(), form, hue_q, sat_q, hovered, light);
     if let Some(p) = CPU_AURA_CACHE.with_borrow(|c| c.get(&key).cloned()) {
         return p;
     }
     const W: usize = 220;
     const H: usize = 220;
     let mut rgba = vec![0u8; W * H * 4];
-    let base = hsl_to_rgb(hue, if light { 0.72 } else { 0.78 }, if light { 0.52 } else { 0.48 });
-    let cool = hsl_to_rgb(hue - 20.0, if light { 0.68 } else { 0.74 }, if light { 0.54 } else { 0.44 });
-    let warm = hsl_to_rgb(hue + 22.0, if light { 0.76 } else { 0.82 }, if light { 0.56 } else { 0.54 });
+    let dim = 1.0 - s;
+    let base = hsl_to_rgb(hue, (if light { 0.72 } else { 0.78 }) * s, if light { 0.52 + dim * 0.14 } else { 0.48 - dim * 0.24 });
+    let cool = hsl_to_rgb(hue - 20.0, (if light { 0.68 } else { 0.74 }) * s, if light { 0.54 + dim * 0.14 } else { 0.44 - dim * 0.22 });
+    let warm = hsl_to_rgb(hue + 22.0, (if light { 0.76 } else { 0.82 }) * s, if light { 0.56 + dim * 0.12 } else { 0.54 - dim * 0.26 });
     let page_bg = if light { [0.969, 0.969, 0.961] } else { [0.039, 0.039, 0.039] };
 
     let smooth = |e0: f32, e1: f32, x: f32| {
@@ -428,7 +431,7 @@ pub fn ribbon(key: impl Into<String>, seed: f32, hsl: [f32; 3], hovered: bool, o
 pub fn ribbon_alpha(key: impl Into<String>, seed: f32, [hue, sat, light]: [f32; 3], hovered: bool, on: bool, radius: f32, alpha: f32) -> El {
     let key: String = key.into();
     let a = alpha.clamp(0.0, 1.0);
-    let base = el().key(key).absolute(0.0, 0.0).w_full().h_full().radius(radius).transition(Transition::none());
+    let base = el().key(key).absolute(0.0, 0.0).w_full().h_full().radius(radius).continuous_corners().transition(Transition::none());
     if a <= 0.002 {
         return base;
     }
@@ -469,14 +472,14 @@ pub fn ribbon_alpha(key: impl Into<String>, seed: f32, [hue, sat, light]: [f32; 
 /// Stage Home's full-bleed 3D-texture fluid backdrop (`Family::Liquid`, rendered by
 /// `fs_wave_stage` on GPU and cached aura texture on CPU / shaders-off).
 #[expect(clippy::too_many_arguments, reason = "explicit stage geometry and visual parameters")]
-pub fn wave_aura(key: impl Into<String>, seed: f32, fill: Fill, look: Look, wave: crate::store::WaveLook, w: f32, h: f32, radius: f32) -> El {
+pub fn wave_aura(key: impl Into<String>, seed: f32, fill: Fill, sat_scale: f32, look: Look, wave: crate::store::WaveLook, w: f32, h: f32, radius: f32) -> El {
     let key: String = key.into();
     let mut base = el().key(key).w(w).h(h).transition(Transition::none());
     if radius > 0.0 {
         base = base.radius(radius);
     }
     if !fx::wave_ready() {
-        let px = cpu_wave_aura_pixels(seed, wave.form.min(7), fill_hue(fill), look.hovered);
+        let px = cpu_wave_aura_pixels(seed, wave.form.min(7), fill_hue(fill), sat_scale, look.hovered);
         if radius > 0.0 {
             base = base.clip_rounded(radius);
         }

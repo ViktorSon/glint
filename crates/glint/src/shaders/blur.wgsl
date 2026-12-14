@@ -51,7 +51,8 @@ fn blurred(t: texture_2d<f32>, p: vec2<f32>, sigma: f32) -> vec3<f32> {
 }
 
 fn sharp(t: texture_2d<f32>, p: vec2<f32>) -> vec3<f32> {
-    return textureSampleLevel(t, smp, p / u.view.xy, 0.0).rgb;
+    let dims = max(vec2<f32>(textureDimensions(t, 0)), vec2<f32>(1.0));
+    return textureSampleLevel(t, smp, clamp(p / dims, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
 }
 
 // `sigma` of 0 is the page as drawn; small values fade from it into level 0.

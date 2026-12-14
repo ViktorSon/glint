@@ -43,6 +43,7 @@ pub const STAGE: u32 = 29;
 /// One of the butterflies on Home (`fs_butterfly`).
 pub const BUTTERFLY: u32 = 30;
 /// Soft blurred click-glow ripple (`fs_ripple`).
+#[allow(dead_code)]
 pub const RIPPLE: u32 = 31;
 // rune-fx layers.
 pub const SPARKLES: u32 = 6;
@@ -133,11 +134,8 @@ pub fn set_wave_frame(fx: f32, fy: f32, min_w_frac: f32, zoom: f32) {
 
 pub(super) static WANTS_TICK: AtomicBool = AtomicBool::new(false);
 pub(super) static TICK_ARMED: AtomicBool = AtomicBool::new(false);
-/// Compositor tick interval in microseconds (33_333 = 30 Hz default, 41_667 = 24 Hz when only
-/// the Now Playing My Wave ribbon is animating).
-pub(super) static TICK_STEP_US: AtomicU32 = AtomicU32::new(33_333);
-/// Last frame RUNE reported as actually shown on the display, from `on_frame_presented`.
-static LAST_PRESENT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// Compositor tick interval in microseconds (11_111 = 90 Hz cap).
+pub(super) static TICK_STEP_US: AtomicU32 = AtomicU32::new(11_111);
 pub(super) static STAT_PYR_COUNT: AtomicU32 = AtomicU32::new(0);
 pub(super) static STAT_PYR_BYTES: AtomicU64 = AtomicU64::new(0);
 pub(super) static STAT_UBUFS: AtomicU32 = AtomicU32::new(0);
@@ -151,9 +149,9 @@ pub fn wants_tick() -> bool {
     WANTS_TICK.load(Ordering::Relaxed)
 }
 
-/// Requested compositor frame interval in seconds (1/24 s for ribbon-only frames, 1/30 s otherwise).
+/// Requested compositor frame interval in seconds (capped at 90 Hz).
 pub fn tick_step_s() -> f64 {
-    f64::from(TICK_STEP_US.load(Ordering::Relaxed).max(16_667)) / 1_000_000.0
+    f64::from(TICK_STEP_US.load(Ordering::Relaxed).max(11_111)) / 1_000_000.0
 }
 
 pub fn arm_tick() {
@@ -162,22 +160,6 @@ pub fn arm_tick() {
 
 pub fn disarm_tick() {
     TICK_ARMED.store(false, Ordering::Relaxed);
-}
-
-/// Records a frame that reached the display.
-pub fn note_present(at: std::time::Instant) {
-    if let Ok(mut last) = LAST_PRESENT.lock() {
-        *last = Some(at);
-    }
-}
-
-/// Whether the last presented frame is older than `secs`. No reported frame yet means no kick.
-pub fn present_stale(secs: f64) -> bool {
-    LAST_PRESENT
-        .lock()
-        .ok()
-        .and_then(|last| *last)
-        .is_some_and(|at| at.elapsed().as_secs_f64() > secs)
 }
 
 pub fn ready() -> bool {
@@ -213,6 +195,11 @@ pub fn stage_ready() -> bool {
     off_mask() & OFF_STAGE == 0 && STAGE_READY.load(Ordering::Relaxed)
 }
 
+/// Whether the Now Playing stage shader needs no more waiting: its pipeline is up, or stage is off.
+pub fn stage_settled() -> bool {
+    off_mask() & OFF_STAGE != 0 || STAGE_READY.load(Ordering::Relaxed)
+}
+
 pub fn bars_ready() -> bool {
     off_mask() & OFF_BARS == 0 && BARS_READY.load(Ordering::Relaxed)
 }
@@ -241,6 +228,7 @@ static PARKED: Mutex<Option<(Option<Gpu>, Option<FxRenderer>)>> = Mutex::new(Non
 pub fn release_gpu() {
     let parked = PARKED.lock().map(|mut p| p.take()).unwrap_or_default();
     drop(parked);
+    GPU_UP.store(false, Ordering::Relaxed);
     READY.store(false, Ordering::Relaxed);
     GLASS_READY.store(false, Ordering::Relaxed);
     WAVE_READY.store(false, Ordering::Relaxed);
@@ -371,7 +359,7 @@ impl Gfx {
             wave_seed,
             wave_energy: 0.0,
             wave_tempo: 1.0,
-            wave_rgb: [0.55, 0.38, 0.92],
+            wave_rgb: [0.16, 0.16, 0.18],
             wave_rgb_init: false,
             prev_frame_at: None,
             last_pyr_key: 0,
@@ -415,6 +403,14 @@ impl Compositor<State> for Gfx {
 
     fn draws_own(&self) -> bool {
         self.drew_own
+    }
+
+    fn release_gpu(&mut self) {
+        self.gpu = None;
+        self.fx = None;
+        self.prof = None;
+        self.wave_rgb_init = false;
+        release_gpu();
     }
 
     fn render(&mut self, f: &mut Frame<'_, State>) {

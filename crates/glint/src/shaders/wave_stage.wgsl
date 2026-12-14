@@ -116,7 +116,8 @@ fn fs_wave_stage(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let p = frag.xy;
     let size = max(u.rect.zw, vec2<f32>(1.0));
     let suv = (p - u.rect.xy) / size;
-    if (suv.x >= 0.80) { discard; }
+    let portrait = size.y > size.x;
+    if (!portrait && suv.x >= 0.80) { discard; }
 
     let appear = clamp(u.p3.w, 0.0, 1.0);
     let clip = clip_alpha(p + u.misc.xy, u.clip, u.fade) * appear;
@@ -132,11 +133,21 @@ fn fs_wave_stage(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
     let m_raw = wave_material(uv, u.p0, u.p1, u.p2, u.ink);
 
-    // Keep the left edge approaching the sidebar dark (closer to Yandex Music's black) and
-    // dissolve smoothly into pure black behind the right wave wheel.
-    let left_fade = 0.18 + 0.82 * smoothstep(0.0, 0.28, suv.x);
-    let right_fade = 1.0 - smoothstep(0.48, 0.80, suv.x);
-    let m = m_raw * (left_fade * right_fade);
+    // On portrait smartphones, dissolve radially around the cover center so there is no
+    // straight vertical right wall or vertical color strip running down to the bottom.
+    var edge_fade: f32;
+    if (portrait) {
+        let dp = (p - focal) / vec2<f32>(size.x * 0.56, size.y * 0.37);
+        let dist = length(dp);
+        edge_fade = 1.0 - smoothstep(0.30, 1.04, dist);
+    } else {
+        // Keep the left edge approaching the sidebar dark (closer to Yandex Music's black) and
+        // dissolve smoothly into pure black behind the right wave wheel.
+        let left_fade = 0.18 + 0.82 * smoothstep(0.0, 0.28, suv.x);
+        let right_fade = 1.0 - smoothstep(0.48, 0.80, suv.x);
+        edge_fade = left_fade * right_fade;
+    }
+    let m = m_raw * edge_fade;
 
     let shadow = u.p3.rgb;
     let wash = u.tint.rgb;

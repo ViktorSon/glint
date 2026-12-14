@@ -52,6 +52,8 @@ pub(super) struct Pyr {
     pub(super) used: u64,
     /// Content key of the backdrop used to fill this pyramid.
     pub(super) source_key: u64,
+    /// Pass rectangle this pyramid was sampled from; moving regions rebuild instead of reusing stale pixels.
+    pub(super) rect: [f32; 4],
 }
 
 impl Gpu {
@@ -70,7 +72,7 @@ impl Gpu {
         let mips: Vec<wgpu::TextureView> =
             (0..region.levels).map(|m| tex.create_view(&wgpu::TextureViewDescriptor { base_mip_level: m, mip_level_count: Some(1), ..Default::default() })).collect();
         let binds = (0..region.levels.saturating_sub(1) as usize).map(|k| self.dbind_tex(device, &mips[k])).collect();
-        Pyr { _tex: tex, full, mips, binds, used: self.frame, source_key: u64::MAX }
+        Pyr { _tex: tex, full, mips, binds, used: self.frame, source_key: u64::MAX, rect: region.rect }
     }
 
     fn dbind_first(&self, device: &wgpu::Device, src: &wgpu::TextureView) -> wgpu::BindGroup {
@@ -100,6 +102,7 @@ impl Gpu {
         if let Some(p) = self.pyrs.get_mut(&key)
             && p.mips.len() == region.levels as usize
             && p.source_key == source_key
+            && p.rect == region.rect
         {
             p.used = frame;
             return;
@@ -124,6 +127,7 @@ impl Gpu {
         let Some(p) = self.pyrs.get_mut(&key) else { return };
         p.used = frame;
         p.source_key = source_key;
+        p.rect = region.rect;
         let first_bind = &self.first_binds[first_idx].1;
         for k in 0..region.levels as usize {
             let (pipe, bind) = if k == 0 { (Pipe::Down0, first_bind) } else { (Pipe::Down, &p.binds[k - 1]) };

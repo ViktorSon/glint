@@ -37,12 +37,23 @@ const FADE: f64 = 0.16;
 /// Where the launch screen is, in the app's clock.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Launch {
-    /// When it first drew.
+    /// When the launch screen was armed (for timeout tracking on reopen as well as cold boot).
+    armed_at: Option<f64>,
+    /// When it first drew after GPU came up.
     start: Option<f64>,
     /// When the app was first ready, from the start.
     ready: Option<f64>,
     /// When it started to fade out, from the start.
     leave: Option<f64>,
+}
+
+/// Arms the splash screen before hiding or reopening the main window after releasing GPU resources,
+/// so shader warm-up (wave/stage/glass) happens cleanly behind the dark lockup instead of flashing
+/// unready fallback frames.
+pub fn arm_reopen(s: &mut State) {
+    if !s.headless {
+        s.launch = Some(Launch { armed_at: Some(s.now), ..Launch::default() });
+    }
 }
 
 /// Whether the window can be seen. A start at login with "start in the tray" opens it hidden, and
@@ -64,33 +75,32 @@ pub fn awaiting_gpu(s: &State) -> bool {
 
 /// Moves the launch screen on. Returns whether it is still on screen, so the next frame comes.
 pub fn step(s: &mut State) -> bool {
-    if waiting(s) {
-        return false;
-    }
-    if s.launch.is_none() {
+    if !window_shown(s) || s.launch.is_none() {
         return false;
     }
     let need_gpu = !s.headless;
     let gpu_up = !need_gpu || fx::gpu_up();
+    let now = s.now;
     if !gpu_up {
-        if s.now >= GIVE_UP {
+        let timed_out = s.launch.as_mut().is_some_and(|l| now - *l.armed_at.get_or_insert(now) >= GIVE_UP);
+        if timed_out {
             s.launch = None;
             return true;
         }
         return false;
     }
-    // Home lifts on the wave alone today, but its glass compiles only after the wave is up, so
-    // the pane strokes would sit flat with a hard rim for as long as the glass takes. Wait for
-    // both where the screen shows glass.
+    // Wait for the active screen's shaders and glass to compile before lifting the splash, so
+    // neither Home's wave nor Now Playing's stage nor glass rims pop in late.
     let screen_gpu_ready = if !need_gpu {
         true
+    } else if s.np_open && s.current().is_some() {
+        fx::stage_settled() && fx::glass_settled()
     } else if s.session == Session::Live && s.page == Page::Home {
         fx::wave_settled() && fx::glass_settled()
     } else {
         fx::glass_settled()
     };
     let steady = screen_gpu_ready && (s.session == Session::LoggedOut || s.page == Page::Home || !matches!(s.home, Load::Loading));
-    let now = s.now;
     let Some(l) = s.launch.as_mut() else { return false };
     let t = now - *l.start.get_or_insert(now);
     if steady && l.ready.is_none() {

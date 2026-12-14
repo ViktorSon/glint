@@ -51,6 +51,9 @@ fn fs_glass(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         disp = -n2 * smoother(gl / 0.5) * mag;
     }
     let rc = p + disp;
+    // Convert layer-local coordinates to window coordinates so backdrop sampling stays locked
+    // even while the glass element animates inside an isolated layer.
+    let wp = rc + u.misc.xy;
 
     let corner = abs((q.x * q.y) / max(half.x * half.y, 1.0));
     let ca = disp * u.p0.z * (0.45 + 0.75 * corner);
@@ -59,10 +62,10 @@ fn fs_glass(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     if (sigma < 0.0) {
         col = work(u.tint.rgb);
     } else {
-        col = soften(bd, pyr, rc, sigma);
+        col = soften(bd, pyr, wp, sigma);
         if (u.p0.z > 0.0 && dot(ca, ca) > 0.25) {
-            col.r = soften(bd, pyr, rc + ca, sigma).r;
-            col.b = soften(bd, pyr, rc - ca, sigma).b;
+            col.r = soften(bd, pyr, wp + ca, sigma).r;
+            col.b = soften(bd, pyr, wp - ca, sigma).b;
         }
     }
 
@@ -71,52 +74,50 @@ fn fs_glass(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let tint_rgb = select(work(u.tint.rgb), work(vec3<f32>(0.99, 0.99, 1.0)), is_light);
     col = mix(col, tint_rgb, select(u.tint.a, clamp(u.tint.a + 0.14, 0.0, 0.94), sigma < 0.0));
 
-    // Gentle optical depth: subtle top studio sheen and soft bevel lift.
+    // Gentle optical depth: velvety top atmospheric sheen and soft inner bevel lift.
     let white = work(vec3<f32>(1.0));
     let ny = clamp(q.y / max(half.y, 1.0), -1.0, 1.0);
-    let top_sheen = (1.0 - smoothstep(-1.0, 0.35, ny)) * u.p1.w;
+    let top_sheen = (1.0 - smoothstep(-1.0, 0.25, ny)) * u.p1.w;
     let bevel = 1.0 - smoother(dist / max(width * 1.15, 1.0));
     let lift = u.p1.w * bevel * bevel;
     if (is_light) {
-        col = col + (white - col) * (lift * 0.28 + top_sheen * 0.14);
+        col = col + (white - col) * (lift * 0.26 + top_sheen * 0.16);
     } else {
-        col = col * (1.0 + lift * 0.75) + white * (lift * 0.055 + top_sheen * 0.045);
+        col = col * (1.0 + lift * 0.60) + white * (lift * 0.055 + top_sheen * 0.065);
     }
 
-    // Steady liquid-glass rim light: static upper-left key + subtle lower-right echo with
-    // constant antialiased stroke width so hovering never causes border flicker or shimmer.
+    // Minimalist studio glass rim: smooth luminous top-edge key highlight + gentle wraparound.
     let rim_w = u.p2.w * k;
     if (rim_w > 0.0) {
-        let ldir = normalize(vec2<f32>(-0.72, -0.69));
+        let ldir = normalize(vec2<f32>(-0.35, -0.94));
         let align = dot(n2, ldir);
         let key_side = clamp(align, 0.0, 1.0);
         let echo_side = clamp(-align, 0.0, 1.0);
-        // Opposing top-left key & bottom-right echo rim reflections characteristic of dark liquid glass.
-        let directional = pow(key_side, 1.40) + pow(echo_side, 1.55) * 0.62;
+        let directional = pow(key_side, 1.50) + pow(echo_side, 1.85) * 0.42;
 
         // Smooth antialiased inner falloff at a fixed physical rim thickness (no subpixel crawling).
         let eff_w = max(rim_w * 1.05, 1.0);
         let edge_line = 1.0 - smoother(dist / eff_w);
 
         let up = clamp(0.5 - 0.5 * n2.y, 0.0, 1.0);
-        let nrm = normalize(vec3<f32>(-n2.x, -n2.y, 1.15));
-        let spec_hit = pow(max(dot(nrm, normalize(vec3<f32>(-ldir, 0.85))), 0.0), max(u.p2.y, 1.0))
-            + pow(max(dot(nrm, normalize(vec3<f32>(ldir, 0.85))), 0.0), max(u.p2.y, 1.0)) * 0.45;
+        let nrm = normalize(vec3<f32>(-n2.x, -n2.y, 1.20));
+        let spec_hit = pow(max(dot(nrm, normalize(vec3<f32>(-ldir, 0.88))), 0.0), max(u.p2.y, 1.0))
+            + pow(max(dot(nrm, normalize(vec3<f32>(ldir, 0.88))), 0.0), max(u.p2.y, 1.0)) * 0.35;
 
         if (is_light) {
-            let hair = edge_line * (0.11 + 0.05 * (1.0 - up));
+            let hair = edge_line * (0.095 + 0.045 * (1.0 - up));
             col = mix(col, vec3<f32>(0.0), hair);
-            let shine = clamp((directional * 0.44 + spec_hit * u.p2.x) * edge_line, 0.0, 0.28);
+            let shine = clamp((directional * 0.40 + spec_hit * u.p2.x) * edge_line, 0.0, 0.26);
             col = mix(col, white, shine);
         } else {
-            let base_rim = u.p2.z * edge_line * (0.46 + 0.54 * up);
-            let shine = (directional * u.p2.x * 0.88 + spec_hit * u.p2.x * 0.55) * edge_line;
-            let rim = clamp(base_rim + shine, 0.0, 0.34);
+            let base_rim = u.p2.z * edge_line * (0.50 + 0.50 * up);
+            let shine = (directional * u.p2.x * 0.78 + spec_hit * u.p2.x * 0.45) * edge_line;
+            let rim = clamp(base_rim + shine, 0.0, 0.30);
             col = mix(col, white, rim);
         }
     }
 
-    col = col + (ign(p) - 0.5) * (1.2 / 255.0);
+    col = col + (ign(p + u.misc.xy) - 0.5) * (1.2 / 255.0);
     let a = cov * u.p3.y;
     return vec4<f32>(max(col, vec3<f32>(0.0)) * a, a);
 }

@@ -8,8 +8,8 @@ use rune::render::{EffectPhase, EffectSite, Instance};
 use rune::wgpu;
 use rune_fx::{FxFrame, FxOptions, FxRenderer};
 
-use super::gpu::{Binds, Gpu, Pipe};
-use super::slots::{APPEAR_S, BarMem, FrameCtx};
+use super::gpu::{Binds, Gpu, Pipe, U};
+use super::slots::{APPEAR_S, BarMem, FrameCtx, full_pass_region};
 use super::stage::find_cover_rect;
 use super::{
     BARS, BARS_READY, BUTTERFLY, FLOW_EASE_S, FLOW_S, GLASS_READY, GPU_UP, Gfx, MOOD_READY, MORPH, OFF_FPS, PIPES_SETTLED_GEN, READY, RIBBON_READY, STAGE_READY,
@@ -84,13 +84,15 @@ impl Gfx {
         if !reduced {
             self.field_t += dt * (0.12 + self.smooth.level * 1.4);
         }
-        if playing_level || !self.flowing {
+        if st.player.playing || playing_level || !self.flowing {
             self.idle = 0.0;
         } else {
             self.idle += dt;
         }
-        let flow = ((FLOW_S + FLOW_EASE_S - self.idle) / FLOW_EASE_S).clamp(0.0, 1.0);
-        let flow = flow * flow * (3.0 - 2.0 * flow);
+        let flow = {
+            let f = ((FLOW_S + FLOW_EASE_S - self.idle) / FLOW_EASE_S).clamp(0.0, 1.0);
+            f * f * (3.0 - 2.0 * f)
+        };
         if !reduced {
             let want = if st.player.playing { self.smooth.norm[3] } else { 0.0 };
             self.shape_music += (want - self.shape_music) * (1.0 - (-dt * 3.0).exp());
@@ -102,7 +104,7 @@ impl Gfx {
             self.wave_tempo += (tempo_want - self.wave_tempo) * (1.0 - (-dt * 1.1).exp());
             let e_want = if playing { (0.48 * self.smooth.level + 0.32 * self.smooth.norm[3] + 0.20 * self.smooth.beat).clamp(0.0, 1.0) } else { 0.0 };
             self.wave_energy += (e_want - self.wave_energy) * (1.0 - (-dt * 2.2).exp());
-            let wave_speed = if playing { (0.36 + 0.92 * self.wave_energy) * self.wave_tempo } else { 0.28 + 0.40 * self.wave_energy };
+            let wave_speed = if playing { (0.36 + 0.92 * self.wave_energy) * self.wave_tempo } else { (0.28 + 0.40 * self.wave_energy) * flow };
             self.wave_t += dt * wave_speed;
             while self.wave_t >= 4.0 {
                 self.wave_t -= 4.0;
@@ -142,6 +144,7 @@ impl Gfx {
             _ => {
                 self.fx = None;
                 self.prof = None;
+                self.wave_rgb_init = false;
                 Gpu::new(device, f.device_key())
             }
         };
@@ -245,7 +248,7 @@ impl Gfx {
                         || (stage_live && job.pipe == Pipe::Stage)
                 });
             let key = if fast_dynamic {
-                look ^ ((f.rt.clock * 6.0) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                look ^ ((f.rt.clock * 30.0) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
             } else {
                 look
             };
@@ -267,25 +270,17 @@ impl Gfx {
                 self.shapes.clear();
             }
         }
-        let audio_live = !reduced && summary.audio_reactive && (self.smooth.level > 0.002 || self.smooth.beat > 0.01 || self.smooth.stirring());
-        let want_tick = summary.moving || summary.ribbon_moving || summary.morph_moving || audio_live || art_fading;
-        let ribbon_only = summary.ribbon_moving && !summary.moving && !audio_live && !art_fading;
-        let morph_only = summary.morph_moving && !summary.moving && !summary.ribbon_moving && !audio_live && !art_fading;
-        // Procedural shaders step at 30 Hz (20 Hz for ribbon-only, 12 Hz when only a tiny playing-bar
-        // indicator is animating on an otherwise static screen) to keep idle GPU utilization near 0%.
-        let tick_us = if morph_only {
-            83_333
-        } else if ribbon_only {
-            50_000
-        } else {
-            33_333
-        };
+        let active_screen = st.active_screen();
+        let audio_live = active_screen && !reduced && summary.audio_reactive && (self.smooth.level > 0.002 || self.smooth.beat > 0.01 || self.smooth.stirring());
+        let want_tick = active_screen && (summary.moving || summary.ribbon_moving || summary.morph_moving || audio_live || art_fading);
+        // Cap compositor procedural animations at 90 Hz whenever the window is visible (focused or unfocused).
+        let tick_us = 11_111;
         TICK_STEP_US.store(tick_us, Ordering::Relaxed);
         let armed = TICK_ARMED.swap(false, Ordering::Relaxed);
         WANTS_TICK.store(want_tick, Ordering::Relaxed);
         let need_kick = want_tick && !armed;
-        let ui_moving = st.ui_animating || st.menu_moving() || st.scroll_restore.is_some();
-        self.animating = building || came_up || ui_moving || need_kick;
+        let ui_moving = active_screen && (st.ui_animating || st.menu_moving() || st.scroll_restore.is_some());
+        self.animating = active_screen && (building || came_up || ui_moving || need_kick);
         self.drew_own = !self.jobs.is_empty() || !self.layers.is_empty();
         if fps_on {
             self.log_fps(f.rt.clock);
@@ -300,6 +295,15 @@ impl Gfx {
         let clear = f.rt.clear_color();
         let timing = self.prof.as_ref().is_some_and(|p| p.state == 0);
         let mut snap: Option<wgpu::TextureView> = None;
+        let full_reg = (!self.snaps.is_empty()).then(|| full_pass_region(pass_size)).flatten();
+        let full_u = full_reg.map(|r| {
+            let u = U {
+                region: r.rect,
+                view: [pass_size[0] as f32, pass_size[1] as f32, if srgb { 1.0 } else { 0.0 }, if theme::light() { 1.0 } else { 0.0 }],
+                ..U::default()
+            };
+            gpu.stage(device, &u)
+        });
         gpu.ensure_uniform_capacity(device, gpu.used() + 16);
         if let Some((buf, bytes)) = gpu.uniform_upload() {
             f.write_buffer(buf, 0, bytes);
@@ -310,11 +314,17 @@ impl Gfx {
         let at = &self.at;
         let fx_opt = &mut self.fx;
         f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |phase, s: &EffectSite<'_>| {
-            if snaps.binary_search(&s.index).is_ok() {
+            if let Ok(snap_pos) = snaps.binary_search(&s.index) {
                 if !s.in_layer
                     && let EffectPhase::Backdrop(enc) = phase
                     && let Some(bd) = s.backdrop
                 {
+                    if let (Some(r), Some(fu)) = (full_reg, full_u) {
+                        let full_tag = 1 + (snap_pos % 8) as u8;
+                        let snap_key = pyramid_key ^ ((snap_pos as u64).wrapping_mul(0x517c_c1b7_2722_0a95));
+                        gpu.pyramid(device, enc, bd, fu, &r, full_tag, snap_key);
+                        gpu.last_full_pyr = Some((r.dims, r.rect, full_tag));
+                    }
                     let next = snaps.iter().copied().find(|&n| n > s.index).unwrap_or(u32::MAX);
                     let start = jobs.partition_point(|(n, _)| *n <= s.index);
                     for (n, other) in &jobs[start..] {
@@ -340,8 +350,9 @@ impl Gfx {
                     if let EffectPhase::Draw(pass) = phase
                         && gpu.ensure_layer_pipe(device, s.format, job.pipe)
                     {
-                        let u = gpu.upload_in_layer(device, queue, job.u, s.origin, s.size, job.pipe == Pipe::Glass);
-                        let b = Binds { bd: None, pyr: None, tag: job.tag };
+                        let fb = (job.pipe == Pipe::Glass).then(|| gpu.full_pyr_for(pass_size)).flatten();
+                        let u = gpu.upload_in_layer(device, queue, job.u, s.origin, s.size, job.pipe == Pipe::Glass, fb.map(|(_, rect, _)| rect));
+                        let b = Binds { bd: None, pyr: fb.map(|(dims, _, _)| dims), tag: fb.map_or(job.tag, |(_, _, tag)| tag) };
                         gpu.draw(device, pass, s.format, job.pipe, u, b);
                     }
                     return;
@@ -351,7 +362,15 @@ impl Gfx {
                     if job.pipe == Pipe::Veil && snap.is_none() {
                         return;
                     }
-                    let b = Binds { bd: if reads_backdrop { snap.as_ref() } else { None }, pyr: job.region.map(|r| r.dims), tag: job.tag };
+                    let (pyr_dims, tag) = if job.pipe == Pipe::Glass && snap.is_none() {
+                        match gpu.full_pyr_for(pass_size) {
+                            Some((dims, _, ftag)) => (Some(dims), ftag),
+                            None => (job.region.map(|r| r.dims), job.tag),
+                        }
+                    } else {
+                        (job.region.map(|r| r.dims), job.tag)
+                    };
+                    let b = Binds { bd: if reads_backdrop { snap.as_ref() } else { None }, pyr: pyr_dims, tag };
                     gpu.draw(device, pass, s.format, job.pipe, job.u, b);
                 }
                 return;

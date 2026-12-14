@@ -81,7 +81,7 @@ fn wave_target_rgb(cover_accent: [f32; 3], cover_wave: [f32; 3], has_cover: bool
 
 /// Derives the 3-stop sRGB palette (`shadow`, `wash`, `crest`) for the 3D-texture wave playback
 /// from the smoothed target hue and active page canvas so ridges glow cleanly and shadows blend
-/// seamlessly into the dark or light page background.
+/// smoothly into the dark or light page background.
 fn wave_stops(rgb: [f32; 3], canvas: [f32; 3], light: bool) -> ([f32; 3], [f32; 3], [f32; 3]) {
     if light {
         let shadow = [
@@ -273,8 +273,10 @@ impl Gfx {
             ];
             let fan0 = wave_phase(seed, block, local_s, 11, 0.34);
             let fan1 = wave_phase(seed, block, local_s, 12, 0.265);
-            // Clip the right 20% of the quad where `right_fade == 0` so the GPU skips unused pixels.
-            u.bounds[2] = u.bounds[2].min(i.rect[0] + i.rect[2] * 0.805);
+            // Clip the right 20% of the quad on landscape/desktop where `right_fade == 0` behind the wheel.
+            if i.rect[2] >= i.rect[3] {
+                u.bounds[2] = u.bounds[2].min(i.rect[0] + i.rect[2] * 0.805);
+            }
             u.p0 = [yaw.cos(), yaw.sin(), tilt.cos(), tilt.sin()];
             u.p1 = drift;
             u.p2 = shape;
@@ -298,9 +300,12 @@ impl Gfx {
         if pipe == Pipe::Ribbon {
             summary.ribbon_moving |= !still && active_ribbon;
         } else if fam == 19 {
-            // Stage fluid veils drift continuously at calm speed while Stage Home is visible.
-            summary.moving |= !still;
+            // Home's fluid wave flows while music plays or during the short ease-out after pause,
+            // then rests at 0 FPS so idle GPU usage drops to zero.
+            let wave_live = ctx.st.headless || ctx.st.player.playing || ctx.flow > 0.0;
+            summary.moving |= !still && wave_live;
             summary.audio_reactive |= !still && ctx.st.player.playing;
+            summary.flows = true;
         } else {
             summary.audio_reactive |= !still;
             summary.moving |= !still && (m[0] > 0.0 || ctx.flow > 0.0);

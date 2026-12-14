@@ -988,9 +988,9 @@ pub(super) fn garden(s: &State, cw: f32, h: f32) -> El {
                     .gap(2.0)
                     .justify_center()
                     .child(label(w.description.clone(), desc_style, desc_col).truncate().min_w(0.0))
-                    .child(label(w.name.clone(), label_style, label_col).truncate().min_w(0.0))
+                    .child(label(w.name.clone(), label_style, label_col).wrap().max_lines(2).w_full().min_w(0.0))
             } else {
-                el().grow(1.0).min_w(0.0).child(label(w.name.clone(), label_style, label_col).truncate().min_w(0.0))
+                el().grow(1.0).min_w(0.0).child(label(w.name.clone(), label_style, label_col).wrap().max_lines(2).w_full().min_w(0.0))
             };
 
             let item_op = (if chosen { edge_op.max(0.65) } else { edge_op }) * stay;

@@ -452,31 +452,6 @@ pub(super) fn downloads(s: &State, _w: f32) -> El {
         );
     }
 
-    let header = if mobile {
-        row()
-            .key("dlm-head-m")
-            .w_full()
-            .gap(12.0)
-            .items_center()
-            .child(label(summary_text, th::BODY, th::text2()).grow(1.0).min_w(0.0).truncate())
-            .child(right_actions)
-    } else {
-        row()
-            .key("dlm-head")
-            .w_full()
-            .gap(16.0)
-            .items_center()
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(3.0)
-                    .child(label(S::DownloadManager.get(lang), th::TITLE, th::text()).truncate().min_w(0.0))
-                    .child(label(summary_text, th::SMALL, th::text2()).truncate().min_w(0.0)),
-            )
-            .child(right_actions)
-    };
-
     let tab_counts = [queue_count, groups.albums.len(), groups.singles.len(), groups.artists.len(), total_done];
     let tabs: Vec<(El, f32)> = TABS
         .iter()
@@ -493,8 +468,35 @@ pub(super) fn downloads(s: &State, _w: f32) -> El {
         })
         .collect();
     let active_idx = TABS.iter().position(|&t| t == tab).unwrap_or(0);
-    let tab_strip = kit::tab_strip("dlm-tabs", tabs, active_idx);
     let grp_h = if mobile { 68.0 } else { 60.0 };
+
+    let top_block = if mobile {
+        let tab_strip = kit::tab_strip("dlm-tabs", tabs, active_idx);
+        col()
+            .key("dlm-top-m")
+            .w_full()
+            .gap(14.0)
+            .child(
+                row()
+                    .key("dlm-head-m")
+                    .w_full()
+                    .gap(12.0)
+                    .items_center()
+                    .child(label(summary_text, th::BODY, th::text2()).grow(1.0).min_w(0.0).truncate())
+                    .child(right_actions),
+            )
+            .child(tab_strip)
+    } else {
+        let tab_track = kit::tab_track("dlm-tabs", tabs, active_idx);
+        row()
+            .key("dlm-head")
+            .w_full()
+            .gap(16.0)
+            .items_center()
+            .child(tab_track)
+            .child(label(summary_text, th::SMALL, th::text2()).grow(1.0).min_w(0.0).truncate())
+            .child(right_actions)
+    };
 
     let content = match tab {
         DownloadManagerTab::Queue => {
@@ -727,8 +729,7 @@ pub(super) fn downloads(s: &State, _w: f32) -> El {
     let body = col()
         .gap(if mobile { 14.0 } else { 18.0 })
         .mt(if mobile { 2.0 } else { 0.0 })
-        .child(header)
-        .child(tab_strip)
+        .child(top_block)
         .child(kit::tab_body(format!("dlm-body-{tab:?}"), content));
     kit::scroll_page_live("downloads", body)
 }

@@ -1530,29 +1530,13 @@ fn downloads_view(s: &State, _w: f32) -> El {
             .child(play_circle)
     });
 
-    let head = if mobile {
-        row()
-            .key("lib-dl-head")
-            .w_full()
-            .gap(10.0)
-            .items_center()
-            .child(label(sub_line, th::SMALL, th::text2()).grow(1.0).min_w(0.0).truncate())
-            .children(actions)
-    } else {
-        let title_col = col()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(4.0)
-            .child(label(S::DownloadedTracks.get(lang).to_owned(), TextStyle::new(22.0, 740.0).family(th::SANS).tracking(-0.3).lh(26.0), th::text()).truncate().min_w(0.0))
-            .child(label(sub_line, th::SMALL, th::text2()).truncate().min_w(0.0));
-        row()
-            .key("lib-dl-head")
-            .w_full()
-            .gap(12.0)
-            .items_center()
-            .child(title_col)
-            .children(actions)
-    };
+    let head = row()
+        .key("lib-dl-head")
+        .w_full()
+        .gap(if mobile { 10.0 } else { 12.0 })
+        .items_center()
+        .child(label(sub_line, if mobile { th::SMALL } else { th::BODY }, th::text2()).grow(1.0).min_w(0.0).truncate())
+        .children(actions);
 
     let bar = (total_done > 0).then(|| {
         if mobile {
@@ -2132,11 +2116,7 @@ pub(super) fn library(s: &State, w: f32) -> El {
         let vis = hscroll_range(&row_key, top.len(), ar_card, w);
         let arrows = row_arrows(s, &row_key, top.len(), ar_card, w);
         let cards: Vec<El> = top.iter().enumerate().map(|(i, ta)| top_artist_card(s, ta, ar_card, vis.contains(&i))).collect();
-        let top_title = if mobile {
-            if lang == Lang::Ru { "Топ за месяц" } else { "Top this month" }
-        } else {
-            S::FavoriteArtists.get(lang)
-        };
+        let top_title = if lang == Lang::Ru { "Топ за месяц" } else { "Top this month" };
         body = body.child(
             col()
                 .key("lib-sub-top")

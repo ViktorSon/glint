@@ -26,7 +26,7 @@ New-Item -ItemType Directory -Force $dist | Out-Null
 
 if (-not $NoBuild) {
     Get-Process glint -ErrorAction SilentlyContinue | Stop-Process -Force
-    cargo build --release --locked -p glint --no-default-features
+    cargo build --release --locked -p glint --bin glint --no-default-features
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 }
 if (-not (Test-Path $exe)) { throw "no $exe; build it first" }

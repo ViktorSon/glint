@@ -22,7 +22,7 @@ if [ -z "${NO_BUILD:-}" ]; then
     # Both architectures in one cargo run: the build scripts and proc macros, which run on this
     # Mac, are compiled once instead of twice, and the two targets share the cores.
     # Without RUNE's headless tools, which only the developer scenes use.
-    MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked -p glint --no-default-features $(for t in "${targets[@]}"; do echo "--target $t"; done)
+    MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked -p glint --bin glint --no-default-features $(for t in "${targets[@]}"; do echo "--target $t"; done)
 fi
 
 work=$(mktemp -d)

@@ -29,7 +29,7 @@ want() { local k; for k in "${kinds[@]}"; do [ "$k" = "$1" ] && return 0; done; 
 
 if [ -z "${NO_BUILD:-}" ]; then
     # Without RUNE's headless tools, which only the developer scenes use.
-    cargo build --release --locked -p glint --no-default-features
+    cargo build --release --locked -p glint --bin glint --no-default-features
 fi
 [ -x "$bin" ] || { echo "no $bin; build it first" >&2; exit 1; }
 

@@ -117,7 +117,7 @@ jobs:
           key: macos-${{ matrix.label }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build
-        run: MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked -p glint --no-default-features --target ${{ matrix.target }}
+        run: MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked -p glint --bin glint --no-default-features --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v7
         with:
           name: macos-${{ matrix.label }}

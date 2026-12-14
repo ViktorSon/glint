@@ -1,0 +1,259 @@
+//! Android media session bridge: forwards playback state, metadata, timeline, and cover art to
+//! `io.github.orphytype.glint.GlintMediaService` (a foreground `MediaSession` service) and routes
+//! notification / lockscreen / Bluetooth media button events back into [`Command`].
+
+use std::ffi::{CString, c_void};
+use std::os::raw::c_char;
+use std::sync::{Arc, OnceLock};
+
+use ym_api::Track;
+
+use super::{Command, Status};
+
+type CommandSink = Arc<dyn Fn(Command) + Send + Sync>;
+
+static SINK: OnceLock<std::sync::Mutex<Option<CommandSink>>> = OnceLock::new();
+
+fn sink_cell() -> &'static std::sync::Mutex<Option<CommandSink>> {
+    SINK.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn dispatch(cmd: Command) {
+    let cb = sink_cell().lock().ok().and_then(|g| g.clone());
+    if let Some(cb) = cb {
+        cb(cmd);
+    }
+}
+
+/// JNI entry point invoked by `GlintMediaService` when the user taps Play, Pause, Next, Previous,
+/// Stop, or drags the lockscreen scrubber.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_orphytype_glint_GlintMediaService_nativeOnCommand(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    code: i32,
+    arg: i64,
+) {
+    let cmd = match code {
+        1 => Command::Play,
+        2 => Command::Pause,
+        3 => Command::Toggle,
+        4 => Command::Next,
+        5 => Command::Prev,
+        6 => Command::Stop,
+        7 => Command::Seek(arg.max(0) as u64),
+        _ => return,
+    };
+    dispatch(cmd);
+}
+
+fn with_app_jni(f: impl FnOnce(*mut jni_sys::JNIEnv, jni_sys::jobject, jni_sys::jclass)) {
+    let ctx = ndk_context::android_context();
+    let vm = ctx.vm().cast::<jni_sys::JavaVM>();
+    let app = ctx.context() as jni_sys::jobject;
+    if vm.is_null() || app.is_null() {
+        return;
+    }
+    unsafe {
+        let Some(get_env) = (**vm).GetEnv else { return };
+        let mut env_ptr: *mut c_void = std::ptr::null_mut();
+        let mut attached = false;
+        let status = get_env(vm, &mut env_ptr, jni_sys::JNI_VERSION_1_6);
+        if status == jni_sys::JNI_EDETACHED {
+            let Some(attach) = (**vm).AttachCurrentThread else { return };
+            if attach(vm, &mut env_ptr, std::ptr::null_mut()) != jni_sys::JNI_OK {
+                return;
+            }
+            attached = true;
+        } else if status != jni_sys::JNI_OK {
+            return;
+        }
+        let env = env_ptr.cast::<jni_sys::JNIEnv>();
+        if !env.is_null()
+            && let Some(get_cls) = (**env).GetObjectClass
+        {
+            let cls = get_cls(env, app);
+            if !cls.is_null() {
+                f(env, app, cls);
+                if let Some(exc_check) = (**env).ExceptionCheck
+                    && exc_check(env) != 0
+                    && let Some(exc_clear) = (**env).ExceptionClear
+                {
+                    exc_clear(env);
+                }
+                if let Some(del_local) = (**env).DeleteLocalRef {
+                    del_local(env, cls as jni_sys::jobject);
+                }
+            }
+        }
+        if attached && let Some(detach) = (**vm).DetachCurrentThread {
+            let _ = detach(vm);
+        }
+    }
+}
+
+unsafe fn to_jstring(env: *mut jni_sys::JNIEnv, s: &str) -> jni_sys::jstring {
+    let clean = s.replace('\0', "");
+    let Ok(cstr) = CString::new(clean) else {
+        return std::ptr::null_mut();
+    };
+    unsafe {
+        let Some(new_utf) = (**env).NewStringUTF else {
+            return std::ptr::null_mut();
+        };
+        new_utf(env, cstr.as_ptr())
+    }
+}
+
+/// Native Android `MediaSession` handle. State updates are forwarded via `GlintApp` to
+/// `GlintMediaService`; media commands arrive asynchronously via JNI.
+pub struct AndroidSession {
+    current_id: Option<String>,
+    playing: bool,
+    pos_ms: u64,
+    can_next: bool,
+}
+
+impl AndroidSession {
+    pub fn start(on_command: CommandSink) -> Option<Self> {
+        if let Ok(mut g) = sink_cell().lock() {
+            *g = Some(on_command);
+        }
+        Some(Self { current_id: None, playing: false, pos_ms: 0, can_next: true })
+    }
+
+    fn push_state(&self) {
+        let playing: jni_sys::jint = i32::from(self.playing);
+        let pos: jni_sys::jlong = self.pos_ms as jni_sys::jlong;
+        let can_next: jni_sys::jint = i32::from(self.can_next);
+        with_app_jni(|env, app, cls| unsafe {
+            let Some(get_mid) = (**env).GetMethodID else { return };
+            let Some(call_void) = (**env).CallVoidMethod else { return };
+            let mid = get_mid(
+                env,
+                cls,
+                b"mediaUpdateState\0".as_ptr().cast::<c_char>(),
+                b"(ZJZ)V\0".as_ptr().cast::<c_char>(),
+            );
+            if !mid.is_null() {
+                call_void(env, app, mid, playing, pos, can_next);
+            }
+        });
+    }
+
+    pub fn track(&mut self, t: &Track) {
+        self.current_id = Some(t.id.clone());
+        let title = t.full_title();
+        let artist = t.artists_line();
+        let album = t.albums.first().map(|a| a.title.as_str()).unwrap_or("");
+        let dur_ms = t.duration_ms.unwrap_or(0) as jni_sys::jlong;
+        with_app_jni(|env, app, cls| unsafe {
+            let Some(get_mid) = (**env).GetMethodID else { return };
+            let Some(call_void) = (**env).CallVoidMethod else { return };
+            let mid = get_mid(
+                env,
+                cls,
+                b"mediaUpdateTrack\0".as_ptr().cast::<c_char>(),
+                b"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V\0".as_ptr().cast::<c_char>(),
+            );
+            if mid.is_null() {
+                return;
+            }
+            let j_title = to_jstring(env, &title);
+            let j_artist = to_jstring(env, &artist);
+            let j_album = to_jstring(env, album);
+            if !j_title.is_null() && !j_artist.is_null() && !j_album.is_null() {
+                call_void(env, app, mid, j_title, j_artist, j_album, dur_ms);
+            }
+            if let Some(del_local) = (**env).DeleteLocalRef {
+                if !j_title.is_null() {
+                    del_local(env, j_title as jni_sys::jobject);
+                }
+                if !j_artist.is_null() {
+                    del_local(env, j_artist as jni_sys::jobject);
+                }
+                if !j_album.is_null() {
+                    del_local(env, j_album as jni_sys::jobject);
+                }
+            }
+        });
+    }
+
+    pub fn clear(&mut self) {
+        self.current_id = None;
+        self.playing = false;
+        self.pos_ms = 0;
+        with_app_jni(|env, app, cls| unsafe {
+            let Some(get_mid) = (**env).GetMethodID else { return };
+            let Some(call_void) = (**env).CallVoidMethod else { return };
+            let mid = get_mid(
+                env,
+                cls,
+                b"mediaClear\0".as_ptr().cast::<c_char>(),
+                b"()V\0".as_ptr().cast::<c_char>(),
+            );
+            if !mid.is_null() {
+                call_void(env, app, mid);
+            }
+        });
+    }
+
+    pub fn status(&mut self, status: Status) {
+        let playing = matches!(status, Status::Playing | Status::Changing);
+        if self.playing != playing {
+            self.playing = playing;
+            self.push_state();
+        }
+    }
+
+    pub fn buttons(&mut self, has_next: bool) {
+        if self.can_next != has_next {
+            self.can_next = has_next;
+            self.push_state();
+        }
+    }
+
+    pub fn timeline(&mut self, pos_ms: u64, _dur_ms: u64) {
+        self.pos_ms = pos_ms;
+        self.push_state();
+    }
+
+    pub fn cover(&mut self, track_id: &str, png: Vec<u8>) {
+        if self.current_id.as_deref() != Some(track_id) || png.is_empty() {
+            return;
+        }
+        with_app_jni(|env, app, cls| unsafe {
+            let Some(get_mid) = (**env).GetMethodID else { return };
+            let Some(call_void) = (**env).CallVoidMethod else { return };
+            let Some(new_arr) = (**env).NewByteArray else { return };
+            let Some(set_region) = (**env).SetByteArrayRegion else { return };
+            let mid = get_mid(
+                env,
+                cls,
+                b"mediaUpdateCover\0".as_ptr().cast::<c_char>(),
+                b"([B)V\0".as_ptr().cast::<c_char>(),
+            );
+            if mid.is_null() {
+                return;
+            }
+            let len = png.len() as jni_sys::jsize;
+            let arr = new_arr(env, len);
+            if !arr.is_null() {
+                set_region(env, arr, 0, len, png.as_ptr().cast::<jni_sys::jbyte>());
+                call_void(env, app, mid, arr);
+                if let Some(del_local) = (**env).DeleteLocalRef {
+                    del_local(env, arr as jni_sys::jobject);
+                }
+            }
+        });
+    }
+}
+
+impl Drop for AndroidSession {
+    fn drop(&mut self) {
+        self.clear();
+        if let Ok(mut g) = sink_cell().lock() {
+            *g = None;
+        }
+    }
+}

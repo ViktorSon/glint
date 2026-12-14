@@ -2,7 +2,7 @@
 
 use rune::{Align, Cursor, El, Icon, Tx, col, el, row};
 
-use super::{GROUP_R, ROW_PAD, app_mark, danger_btn, figure, found_mark, group, item, surface_border, surface_card, toggle};
+use super::{app_mark, danger_btn, figure, found_mark, group, item, item_responsive, toggle};
 use crate::app::State;
 use crate::i18n::{Lang, S};
 use crate::theme::{self as th, veil};
@@ -103,27 +103,36 @@ pub(super) fn storage(s: &State) -> Vec<El> {
     } else {
         figure(S::HistoryEmpty.get(lang).to_owned())
     };
-    let used = col()
-        .key("store-used")
-        .w_full()
-        .padding(18.0)
-        .gap(14.0)
-        .radius(GROUP_R)
-        .fill(surface_card())
-        .border(1.0, surface_border())
-        .children(found_mark("store-used"))
+    let used = crate::ui::ds::block_surface(
+        col()
+            .key("store-used")
+            .w_full()
+            .padding(crate::ui::ds::row_pad_x())
+            .gap(14.0),
+        crate::ui::ds::card_r(),
+    )
+    .children(found_mark("store-used"))
         .child(
             row()
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(col().gap(2.0).child(label(S::StorageUsed.get(lang).to_owned(), th::SMALL, th::text3())).child(label(size(total, lang), TOTAL, th::text())))
+                .child(col().gap(2.0).child(label(S::StorageUsed.get(lang).to_owned(), crate::ui::ds::row_sub(), th::text3())).child(label(size(total, lang), TOTAL, th::text())))
                 .child(delete),
         )
         .child(bar)
         .child(legend);
 
-    vec![used, super::general::history(s)]
+    let used_block = if kit::is_mobile() {
+        col()
+            .key("store-used-wrap")
+            .w_full()
+            .child(label(S::Storage.get(lang).to_owned(), crate::ui::ds::section_cap(), th::text3()).pl(12.0).pb(8.0))
+            .child(used)
+    } else {
+        used
+    };
+    vec![used_block, super::general::history(s)]
 }
 
 fn updates(s: &State, k: &rune_kit::Kit) -> El {
@@ -143,26 +152,48 @@ fn updates(s: &State, k: &rune_kit::Kit) -> El {
         Ui::Failed(why) => (why.get(lang).to_owned(), None, check()),
         Ui::Available(r) => {
             let mut buttons = row().gap(8.0).items_center().child(page(r.page_url.clone()));
-            if installable && r.asset.is_some() {
+            if cfg!(target_os = "android") && installable {
                 buttons = buttons.child(kit::btn_small("update-install", S::UpdateInstall.get(lang), Some(&icons::DOWNLOAD)).on_press(|s: &mut State| s.install_update()));
             }
-            let note = (!installable).then(|| S::UpdateManual.get(lang));
+            let note = (!cfg!(target_os = "android") || !installable).then(|| S::UpdateManual.get(lang));
             (format!("{} {}", S::UpdateAvailable.get(lang), r.version), note, buttons)
         }
-        Ui::Downloading { release, done, total } => {
-            let pct = if *total > 0 { (done * 100 / total).min(100) } else { 0 };
-            (format!("{} {} · {pct}%", S::UpdateDownloading.get(lang), release.version), None, kit::btn_small_disabled("update-wait", S::UpdateInstall.get(lang), None))
+        Ui::Ready(r) => {
+            let buttons = row()
+                .gap(8.0)
+                .items_center()
+                .child(page(r.page_url.clone()))
+                .child(kit::btn_small("update-install", S::UpdateRestart.get(lang), Some(&icons::UPDATE_RING)).on_press(|s: &mut State| s.install_update()));
+            (format!("{} {}", S::UpdateReady.get(lang), r.version), Some(S::UpdateReadySub.get(lang)), buttons)
+        }
+        Ui::Downloading { release, done, total, verifying } => {
+            let text = if *verifying {
+                format!("{} {} · {}", S::UpdateDownloading.get(lang), release.version, S::UpdateVerifying.get(lang))
+            } else {
+                let pct = if *total > 0 { (done * 100 / total).min(100) } else { 0 };
+                format!("{} {} · {pct}%", S::UpdateDownloading.get(lang), release.version)
+            };
+            (text, None, kit::btn_small_disabled("update-wait", S::UpdateRestart.get(lang), None))
         }
         Ui::Installing => (S::UpdateInstalling.get(lang).to_owned(), None, el()),
     };
-    let mut says = col().grow(1.0).min_w(0.0).gap(2.0).child(label(status, th::BODY, th::text()).wrap().align(Align::Start));
+    let mut says = col().grow(1.0).min_w(0.0).gap(2.5).child(label(status, crate::ui::ds::row_title(), th::text()).wrap().align(Align::Start));
     if let Some(n) = note {
-        says = says.child(label(n.to_owned(), th::SMALL, th::text2()).wrap().align(Align::Start));
+        says = says.child(label(n.to_owned(), crate::ui::ds::row_sub(), th::text2()).wrap().align(Align::Start));
     }
-    let now = row().key("set-version").w_full().min_h(46.0).px(ROW_PAD).py(9.0).gap(16.0).items_center().children(found_mark("set-version")).child(says).child(control);
+    let now = row()
+        .key("set-version")
+        .w_full()
+        .min_h(crate::ui::ds::row_min_h())
+        .px(crate::ui::ds::row_pad_x())
+        .py(if crate::ui::ds::is_touch() { 13.0 } else { 10.0 })
+        .gap(14.0)
+        .items_center()
+        .children(found_mark("set-version"))
+        .child(says)
+        .child(control);
     let auto = toggle(k, s.settings.auto_update, S::AutoUpdate.get(lang), |s| {
-        s.settings.auto_update = !s.settings.auto_update;
-        s.mark_settings_dirty();
+        s.set_auto_update(!s.settings.auto_update);
     });
     group("set-update", Some(S::Updates.get(lang)), vec![now, item(S::AutoUpdate.get(lang), None, auto)], None)
 }
@@ -173,9 +204,9 @@ fn link_row(key: &str, ic: &'static Icon, name: &str, url: &'static str) -> El {
         .role("link")
         .label(name)
         .w_full()
-        .h(42.0)
-        .px(ROW_PAD)
-        .gap(11.0)
+        .min_h(crate::ui::ds::row_min_h())
+        .px(crate::ui::ds::row_pad_x())
+        .gap(12.0)
         .items_center()
         .cursor(Cursor::Pointer)
         .hov(veil(0.04))
@@ -185,32 +216,32 @@ fn link_row(key: &str, ic: &'static Icon, name: &str, url: &'static str) -> El {
             let _ = tx.open_url(url);
         })
         .children(found_mark(key))
-        .child(rune::icon(ic, 15.0).color(th::text2()))
-        .child(label(name.to_owned(), th::BODY, th::text()).grow(1.0).min_w(0.0))
-        .child(rune::icon(&icons::EXTERNAL, 13.0).color(th::text3()).gcol(th::text2()))
+        .child(rune::icon(ic, if crate::ui::ds::is_touch() { 17.0 } else { 15.0 }).color(th::text2()))
+        .child(label(name.to_owned(), crate::ui::ds::row_title(), th::text()).grow(1.0).min_w(0.0))
+        .child(rune::icon(&icons::EXTERNAL, 14.0).color(th::text3()).gcol(th::text2()))
 }
 
 pub(super) fn about(s: &State, k: &rune_kit::Kit) -> Vec<El> {
     let lang = s.lang;
     let version = row().h(20.0).px(8.0).radius(10.0).center().fill(veil(0.07)).child(label(format!("v{}", env!("CARGO_PKG_VERSION")), th::MONO, th::text2()));
-    let hero = row()
-        .key("set-about")
-        .w_full()
-        .px(ROW_PAD)
-        .py(16.0)
-        .gap(14.0)
-        .items_center()
-        .radius(GROUP_R + 2.0)
-        .fill(surface_card())
-        .border(1.0, surface_border())
-        .child(app_mark(48.0))
+    let hero = crate::ui::ds::block_surface(
+        row()
+            .key("set-about")
+            .w_full()
+            .px(crate::ui::ds::row_pad_x())
+            .py(16.0)
+            .gap(14.0)
+            .items_center(),
+        crate::ui::ds::card_r(),
+    )
+    .child(app_mark(48.0))
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(3.0)
-                .child(row().gap(8.0).items_center().child(label("Glint".to_owned(), th::H2, th::text())).child(version))
-                .child(label(S::AboutText.get(lang).to_owned(), th::SMALL, th::text2()).truncate()),
+                .child(row().gap(8.0).items_center().child(label("Glint".to_owned(), crate::ui::ds::row_title(), th::text())).child(version))
+                .child(label(S::AboutText.get(lang).to_owned(), crate::ui::ds::row_sub(), th::text2()).truncate()),
         );
     let log_toggle = toggle(k, s.settings.logging, S::DiagLogs.get(lang), |s| {
         s.settings.logging = !s.settings.logging;
@@ -223,19 +254,22 @@ pub(super) fn about(s: &State, k: &rune_kit::Kit) -> Vec<El> {
     let log_bytes = crate::diag_log::total_bytes();
     let mut diag_rows = vec![item(S::DiagLogs.get(lang), None, log_toggle)];
     if s.settings.logging || log_bytes > 0 {
-        let log_actions = row()
-            .gap(8.0)
-            .items_center()
-            .child(figure(size(log_bytes, lang)))
-            .child(kit::btn_small("logs-open", S::OpenLogs.get(lang), Some(&icons::FOLDER)).on_press(|s: &mut State, tx: &mut Tx| s.open_logs_folder(tx)))
-            .children((log_bytes > 0).then(|| {
-                kit::btn_small("logs-clear", S::ClearShort.get(lang), Some(&icons::TRASH)).on_press(|s: &mut State| {
-                    crate::diag_log::clear();
-                    let text = s.tr(S::LogsCleared);
-                    s.toast(text);
-                })
-            }));
-        diag_rows.push(item(S::DiagLogFiles.get(lang), None, log_actions));
+        let sz_txt = size(log_bytes, lang);
+        let open_btn = kit::btn_small("logs-open", S::OpenLogs.get(lang), Some(&icons::FOLDER)).on_press(|s: &mut State, tx: &mut Tx| s.open_logs_folder(tx));
+        let clear_btn = (log_bytes > 0).then(|| {
+            kit::btn_small("logs-clear", S::ClearShort.get(lang), Some(&icons::TRASH)).on_press(|s: &mut State| {
+                crate::diag_log::clear();
+                let text = s.tr(S::LogsCleared);
+                s.toast(text);
+            })
+        });
+        if kit::is_mobile() {
+            let log_actions = row().w_full().gap(8.0).items_center().child(open_btn).children(clear_btn);
+            diag_rows.push(item_responsive(S::DiagLogFiles.get(lang), Some(&sz_txt), log_actions));
+        } else {
+            let log_actions = row().gap(8.0).items_center().child(figure(sz_txt)).child(open_btn).children(clear_btn);
+            diag_rows.push(item(S::DiagLogFiles.get(lang), None, log_actions));
+        }
     }
     let diagnostics = group("set-diag", Some(S::Diagnostics.get(lang)), diag_rows, None);
     let links = group(

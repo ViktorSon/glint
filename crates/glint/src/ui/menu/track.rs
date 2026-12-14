@@ -1,14 +1,14 @@
 //! Track context menu (row right-click / "..." button and player menu) and playlist picker.
 
-use rune::{Cx, El, Icon, PopupAnchor, col, el, icon, row};
+use rune::{Cursor, Cx, El, Icon, PopupAnchor, TextStyle, col, el, icon, row};
 
-use super::{EDGE, Entry, PAD, RADIUS, W, divider, flow_menu, height, place};
-use crate::app::{DownloadState, NpTab, Page, Popover, Sheet, Source, State, Station, TrackMenu};
+use super::{EDGE, Entry, PAD, RADIUS, bottom_sheet, divider, flow_menu, height, place_w};
+use crate::app::{DownloadState, Page, Popover, Sheet, State, Station, TrackMenu};
 use crate::i18n::S;
 use crate::theme as th;
 use crate::ui::{
     icons,
-    kit::{MENU_ROW, frost, label, menu_row},
+    kit::{self, GlowPress as _, Hover as _, MENU_ROW, frost, label, menu_row},
     np_icons,
 };
 
@@ -20,14 +20,9 @@ pub fn track_link(t: &ym_api::Track) -> String {
     }
 }
 
-/// "Artist — Title" string for clipboard copy.
-pub fn track_line(t: &ym_api::Track) -> String {
-    let who = t.artists_line();
-    if who.is_empty() { t.full_title() } else { format!("{who} — {}", t.full_title()) }
-}
-
 fn track_entries(s: &State, m: &TrackMenu) -> (Vec<Entry>, Option<usize>) {
     let lang = s.lang;
+    let mobile = kit::is_mobile();
     let t = &m.track;
     let mut out: Vec<Entry> = Vec::new();
     let row_of = |key: &'static str, ic: &'static Icon, text: &str| menu_row(key, ic, text, false);
@@ -41,44 +36,43 @@ fn track_entries(s: &State, m: &TrackMenu) -> (Vec<Entry>, Option<usize>) {
         None => s.current().is_some_and(|c| c.id == t.id),
     };
 
-    // 1. Primary actions (Yandex Music order: Like · My Wave by track · Download)
-    let liked = s.is_liked(&t.id);
-    let tr_like = t.clone();
-    out.push(Entry::Row(
-        row_of("tm-like", if liked { &icons::HEART_FILL } else { &icons::HEART }, if liked { S::Unlike.get(lang) } else { S::Like.get(lang) }).on_press(
-            move |s: &mut State| {
+    // 1. Like (on mobile, where rows don't show a heart button), Queue & Playlists
+    if mobile {
+        let liked = s.is_liked(&t.id);
+        let tr_like = t.clone();
+        let like_lbl = if liked { S::Unlike.get(lang) } else { S::Like.get(lang) };
+        let like_ic = if liked { &icons::HEART_FILL } else { &icons::HEART };
+        let like_r = if liked {
+            let row_r = 13.0;
+            row()
+                .key("tm-like")
+                .role("button")
+                .label(like_lbl)
+                .w_full()
+                .h(kit::menu_row_h())
+                .px(14.0)
+                .gap(14.0)
+                .radius(row_r)
+                .items_center()
+                .cursor(Cursor::Pointer)
+                .hov(th::glass_hover())
+                .glow_press(row_r)
+                .on_press(move |s: &mut State| {
+                    s.close_track_menu();
+                    s.toggle_like(&tr_like);
+                })
+                .child(icon(like_ic, 20.0).color(th::like_red()))
+                .child(label(like_lbl, TextStyle::new(15.5, 500.0).family(th::SANS).lh(21.0), th::text()).grow(1.0).min_w(0.0).truncate())
+        } else {
+            row_of("tm-like", like_ic, like_lbl).on_press(move |s: &mut State| {
                 s.close_track_menu();
                 s.toggle_like(&tr_like);
-            },
-        ),
-    ));
-    let station = Station::Track(t.id.clone());
-    let name = t.full_title();
-    out.push(Entry::Row(row_of("tm-wave", &icons::SPARKLE, S::WaveByTrack.get(lang)).on_press(move |s: &mut State| {
-        s.close_track_menu();
-        s.start_station(&station, &name);
-    })));
-    if matches!(s.downloads.get(&t.id), Some(DownloadState::Done)) {
-        let download = t.clone();
-        out.push(Entry::Row(row_of("tm-delete-download", &icons::TRASH, S::DeleteDownload.get(lang)).on_press(move |s: &mut State| {
-            s.close_track_menu();
-            s.ask_delete_download(download.clone());
-        })));
-    } else {
-        let download = t.clone();
-        out.push(Entry::Row(row_of("tm-download", &icons::DOWNLOAD, S::Download.get(lang)).on_press(move |s: &mut State| {
-            s.close_track_menu();
-            s.ask_download(vec![download.clone()]);
-        })));
+            })
+        };
+        out.push(Entry::Row(like_r));
     }
 
-    // 2. Queue actions (for track rows and queued tracks)
     if !m.player {
-        let has_queue_actions = (m.queue_index.is_none() && s.current().is_some() && !is_current)
-            || m.queue_index.is_some_and(|i| Some(i) > s.player.index);
-        if has_queue_actions {
-            group(&mut out);
-        }
         if m.queue_index.is_none() && s.current().is_some() && !is_current {
             let tr = t.clone();
             out.push(Entry::Row(row_of("tm-next", &icons::QUEUE_NEXT, S::PlayNext.get(lang)).on_press(move |s: &mut State| {
@@ -101,23 +95,17 @@ fn track_entries(s: &State, m: &TrackMenu) -> (Vec<Entry>, Option<usize>) {
         }
     }
 
-    // 3. Feedback, playlists & lyrics (Dislike · Add to playlist · Remove from playlist · Show lyrics)
-    group(&mut out);
-    let disliked = s.is_disliked(&t.id);
-    let tr_bad = t.clone();
-    out.push(Entry::Row(
-        row_of("tm-dislike", &icons::DISLIKE, if disliked { S::RemoveDislike.get(lang) } else { S::Dislike.get(lang) }).on_press(move |s: &mut State| {
-            s.close_track_menu();
-            s.toggle_dislike(&tr_bad);
-        }),
-    ));
     let add_pl_at = Some(out.len());
     out.push(Entry::Row(
-        row_of("tm-add-pl", &icons::PLAYLIST_ADD, S::AddToPlaylist.get(lang))
-            .child(row().grow(1.0))
-            .child(icon(&icons::CHEVRON_RIGHT, 13.0).color(th::text3()))
-            .hover_delays(std::time::Duration::ZERO, std::time::Duration::from_millis(300))
-        .on_hover_change(|s: &mut State, over: bool, _tx: &mut rune::Tx| {
+        kit::menu_row_trailing(
+            "tm-add-pl",
+            &icons::PLAYLIST_ADD,
+            S::AddToPlaylist.get(lang),
+            false,
+            Some((&icons::CHEVRON_RIGHT, 13.0, th::text3())),
+        )
+            .hover_delays(std::time::Duration::from_millis(400), std::time::Duration::from_millis(360))
+            .on_hover_change(|s: &mut State, over: bool, _tx: &mut rune::Tx| {
                 if let Some(m) = &mut s.track_menu {
                     m.pl_hover = over;
                 }
@@ -139,59 +127,73 @@ fn track_entries(s: &State, m: &TrackMenu) -> (Vec<Entry>, Option<usize>) {
         let tr = t.clone();
         out.push(Entry::Row(row_of("tm-rm-pl", &icons::TRASH, S::RemoveFromPlaylist.get(lang)).on_press(move |s: &mut State| s.remove_from_playlist(uid, kind, &tr))));
     }
-    let show_lyrics = !(s.np_open && s.np_panel() == NpTab::Lyrics && is_current);
-    if show_lyrics {
-        let tr_lyr = t.clone();
-        let cur = is_current;
-        out.push(Entry::Row(row_of("tm-lyrics", &np_icons::LYRICS, S::ShowLyrics.get(lang)).on_press(move |s: &mut State| {
+
+    // 2. Wave, Download & Dislike (consistent full-width rows on both mobile and desktop)
+    group(&mut out);
+    if !(m.player && s.np_open) {
+        let station = Station::Track(t.id.clone());
+        let name = t.full_title();
+        out.push(Entry::Row(row_of("tm-wave", &icons::SPARKLE, S::WaveByTrack.get(lang)).on_press(move |s: &mut State| {
             s.close_track_menu();
-            if !cur {
-                s.play_queue(vec![tr_lyr.clone()], 0, Source::Manual);
-            }
-            s.set_np_tab(NpTab::Lyrics);
-            s.set_np(true);
+            s.start_station(&station, &name);
         })));
     }
+    if matches!(s.downloads.get(&t.id), Some(DownloadState::Done)) {
+        let download = t.clone();
+        out.push(Entry::Row(row_of("tm-delete-download", &icons::TRASH, S::DeleteDownload.get(lang)).on_press(move |s: &mut State| {
+            s.close_track_menu();
+            s.ask_delete_download(download.clone());
+        })));
+    } else {
+        let download = t.clone();
+        out.push(Entry::Row(row_of("tm-download", &icons::DOWNLOAD, S::Download.get(lang)).on_press(move |s: &mut State| {
+            s.close_track_menu();
+            s.ask_download(vec![download.clone()]);
+        })));
+    }
+    let disliked = s.is_disliked(&t.id);
+    let tr_bad = t.clone();
+    out.push(Entry::Row(
+        row_of("tm-dislike", &icons::DISLIKE, if disliked { S::RemoveDislike.get(lang) } else { S::Dislike.get(lang) }).on_press(move |s: &mut State| {
+            s.close_track_menu();
+            s.toggle_dislike(&tr_bad);
+        }),
+    ));
 
-    // 4. Share / copy & navigate (Copy link · Copy title · Go to album · Go to artist)
-    group(&mut out);
-    let link = track_link(t);
-    out.push(Entry::Row(row_of("tm-share", &icons::COPY, S::CopyLink.get(lang)).on_press(move |s: &mut State, tx: &mut rune::Tx| {
-        s.close_track_menu();
-        tx.copy(link.clone());
-        let text = s.tr(S::LinkCopied);
-        s.toast(text);
-    })));
-    let line = track_line(t);
-    out.push(Entry::Row(row_of("tm-copy", &icons::COPY, S::CopyTitle.get(lang)).on_press(move |s: &mut State, tx: &mut rune::Tx| {
-        s.close_track_menu();
-        tx.copy(line.clone());
-        let text = s.tr(S::TitleCopied);
-        s.toast(text);
-    })));
-
+    // 3. Navigation (Album · Artist)
     let here = |p: &Page| s.page == *p && !s.np_open;
     let album = t.albums.first().map(|a| a.id.clone()).filter(|id| !here(&Page::Album(id.clone())));
-    let artists: Vec<&ym_api::Artist> = t.artists.iter().filter(|a| !a.id.is_empty() && !here(&Page::Artist(a.id.clone()))).take(3).collect();
-    if let Some(id) = album {
-        out.push(Entry::Row(row_of("tm-album", &icons::DISC, S::GoToAlbum.get(lang)).on_press(move |s: &mut State| s.go(Page::Album(id.clone())))));
-    }
-    for (i, a) in artists.into_iter().enumerate() {
-        let id = a.id.clone();
-        let text = if i == 0 && t.artists.len() == 1 { S::GoToArtist.get(lang) } else { a.name.as_str() };
-        out.push(Entry::Row(menu_row(format!("tm-artist-{i}"), &icons::USER, text, false).on_press(move |s: &mut State| s.go(Page::Artist(id.clone())))));
+    let artists: Vec<&ym_api::Artist> = t.artists.iter().filter(|a| !a.id.is_empty() && !here(&Page::Artist(a.id.clone()))).take(2).collect();
+    if album.is_some() || !artists.is_empty() {
+        group(&mut out);
+        if let Some(id) = album {
+            out.push(Entry::Row(row_of("tm-album", &icons::DISC, S::GoToAlbum.get(lang)).on_press(move |s: &mut State| s.go(Page::Album(id.clone())))));
+        }
+        for (i, a) in artists.into_iter().enumerate() {
+            let id = a.id.clone();
+            let text = if i == 0 && t.artists.len() == 1 { S::GoToArtist.get(lang) } else { a.name.as_str() };
+            out.push(Entry::Row(menu_row(format!("tm-artist-{i}"), &icons::USER, text, false).on_press(move |s: &mut State| s.go(Page::Artist(id.clone())))));
+        }
     }
 
-    // 5. Player tools & track info
+    // 4. Player extras (Sleep timer · Stage look) & Share / About
     group(&mut out);
     if m.player && (s.np_open || s.page == Page::Home) {
         let anchor = match &m.anchor {
             PopupAnchor::Key(key) => key.clone(),
             _ => if s.np_open { "np-more" } else { "hm-more" }.to_owned(),
         };
-        let look_anchor = anchor.clone();
-        out.push(Entry::Row(row_of("tm-quality", np_icons::quality_icon(s.settings.quality), S::Quality.get(lang)).on_press(move |s: &mut State| {
-            s.open_popover(Popover::Quality { anchor: anchor.clone() });
+        let sleep_anchor = anchor.clone();
+        let look_anchor = anchor;
+        let sleep_title = if s.sleep_end_of_track {
+            format!("{} · {}", S::SleepTimer.get(lang), S::SleepEndOfTrack.get(lang))
+        } else if let Some(mins) = s.sleep_remaining_mins() {
+            format!("{} · {mins} {}", S::SleepTimer.get(lang), S::SleepMinShort.get(lang))
+        } else {
+            S::SleepTimer.get(lang).to_owned()
+        };
+        out.push(Entry::Row(row_of("tm-sleep", &icons::MOON, &sleep_title).on_press(move |s: &mut State| {
+            s.open_popover(Popover::SleepTimer { anchor: sleep_anchor.clone() });
         })));
         if s.np_open {
             out.push(Entry::Row(row_of("tm-look", &np_icons::LOOK, S::StageLook.get(lang)).on_press(move |s: &mut State| {
@@ -199,12 +201,13 @@ fn track_entries(s: &State, m: &TrackMenu) -> (Vec<Entry>, Option<usize>) {
             })));
         }
     }
-    if m.player {
-        out.push(Entry::Row(row_of("tm-mini", &np_icons::MINI, S::MiniPlayer.get(lang)).on_press(|s: &mut State| {
-            s.close_track_menu();
-            s.toggle_mini_player();
-        })));
-    }
+    let link = track_link(t);
+    out.push(Entry::Row(row_of("tm-share", &icons::COPY, S::CopyLink.get(lang)).on_press(move |s: &mut State, tx: &mut rune::Tx| {
+        s.close_track_menu();
+        tx.copy(link.clone());
+        let text = s.tr(S::LinkCopied);
+        s.toast(text);
+    })));
     let tr = t.clone();
     out.push(Entry::Row(row_of("tm-details", &icons::INFO, S::AboutTrack.get(lang)).on_press(move |s: &mut State| s.open_sheet(Sheet::Track(Box::new(tr.clone()))))));
     (out, add_pl_at)
@@ -221,6 +224,7 @@ fn playlist_choices(s: &State, t: &ym_api::Track) -> Vec<Entry> {
     out.push(Entry::Divider);
     let own = s.own_playlists();
     if own.is_empty() {
+        kit::note_menu_w(14.0 + 20.0 + kit::measure_w(S::NoOwnPlaylists.get(lang), th::SMALL).ceil() + 12.0);
         out.push(Entry::Row(row().key("tm-pl-none").w_full().h(MENU_ROW).px(10.0).items_center().child(label(S::NoOwnPlaylists.get(lang), th::SMALL, th::text3()))));
     }
     for p in own.into_iter().take(10) {
@@ -233,10 +237,183 @@ fn playlist_choices(s: &State, t: &ym_api::Track) -> Vec<Entry> {
 
 /// Renders the open or closing track context menu, with the "Add to playlist" submenu
 /// popped out beside it while its row (or the panel, or the bridge gap) is hovered.
+fn mobile_track_header(s: &State, t: &ym_api::Track) -> El {
+    let dur = t.duration_ms.filter(|ms| *ms > 0).map(crate::player::fmt_time).unwrap_or_default();
+    let sub = if dur.is_empty() {
+        t.artists_line()
+    } else if t.artists_line().is_empty() {
+        dur
+    } else {
+        format!("{} · {dur}", t.artists_line())
+    };
+    let head_title = t.full_title();
+    let head_album_id = t.albums.first().map(|a| a.id.clone());
+    let mut head_row = row()
+        .key("tm-bs-head")
+        .w_full()
+        .px(4.0)
+        .py(4.0)
+        .gap(12.0)
+        .radius(14.0)
+        .items_center()
+        .child(kit::cover_sm(s, t.cover_template(), 48.0, 12.0))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(label(head_title.clone(), TextStyle::new(16.0, 660.0).family(th::SANS).lh(20.0), th::text()).truncate().min_w(0.0))
+                .child(label(sub, TextStyle::new(13.0, 440.0).family(th::SANS).lh(17.0), th::text2()).truncate().min_w(0.0)),
+        );
+    if let Some(alb_id) = head_album_id {
+        head_row = head_row
+            .role("button")
+            .label(head_title)
+            .cursor(Cursor::Pointer)
+            .hov(th::glass_hover())
+            .glow_press(14.0)
+            .on_press(move |s: &mut State| {
+                s.close_track_menu();
+                s.go(Page::Album(alb_id.clone()));
+            })
+            .child(icon(&icons::CHEVRON_RIGHT, 16.0).color(th::text3()));
+    }
+    head_row
+}
+
+fn mobile_playlist_picker(s: &State, t: &ym_api::Track) -> (El, Vec<Entry>) {
+    let lang = s.lang;
+    let header = row()
+        .w_full()
+        .px(2.0)
+        .py(4.0)
+        .gap(12.0)
+        .items_center()
+        .child(
+            row()
+                .key("tm-pl-back")
+                .role("button")
+                .label(S::Back.get(lang))
+                .w(36.0)
+                .h(36.0)
+                .radius(18.0)
+                .center()
+                .cursor(Cursor::Pointer)
+                .fill(th::veil(0.08))
+                .hov(th::glass_hover())
+                .glow_press(18.0)
+                .on_press(|s: &mut State| {
+                    if let Some(m) = &mut s.track_menu {
+                        m.pl_pinned = false;
+                    }
+                })
+                .child(icon(&icons::CHEVRON_LEFT, 17.0).color(th::text())),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(label(S::AddToPlaylist.get(lang), TextStyle::new(16.5, 680.0).family(th::SANS).lh(21.0), th::text()).truncate().min_w(0.0))
+                .child(label(t.full_title(), TextStyle::new(12.5, 450.0).family(th::SANS).lh(16.0), th::text2()).truncate().min_w(0.0)),
+        );
+
+    let mut entries: Vec<Entry> = Vec::new();
+    let tr_new = t.clone();
+    entries.push(Entry::Row(
+        row()
+            .key("tm-pl-new")
+            .role("button")
+            .label(S::NewPlaylist.get(lang))
+            .w_full()
+            .h(58.0)
+            .px(10.0)
+            .gap(12.0)
+            .radius(13.0)
+            .items_center()
+            .cursor(Cursor::Pointer)
+            .hov(th::glass_hover())
+            .glow_press(13.0)
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                s.ask_new_playlist(Some(tr_new.clone()));
+                tx.focus_when_shown("name-field", false);
+            })
+            .child(
+                row()
+                    .w(44.0)
+                    .h(44.0)
+                    .radius(10.0)
+                    .center()
+                    .fill(th::veil(0.08))
+                    .child(icon(&icons::PLUS, 19.0).color(th::text())),
+            )
+            .child(label(S::NewPlaylist.get(lang), TextStyle::new(15.0, 580.0).family(th::SANS).lh(19.0), th::text()).truncate().min_w(0.0)),
+    ));
+
+    let own = s.own_playlists();
+    if own.is_empty() {
+        entries.push(Entry::Divider);
+        entries.push(Entry::Row(
+            row()
+                .key("tm-pl-none")
+                .w_full()
+                .h(MENU_ROW)
+                .px(12.0)
+                .items_center()
+                .child(label(S::NoOwnPlaylists.get(lang), th::SMALL, th::text3())),
+        ));
+    } else {
+        entries.push(Entry::Divider);
+        for p in own.into_iter().take(30) {
+            let (uid, kind, title) = (p.owner_uid(), p.kind, p.title.clone());
+            let tr = t.clone();
+            let count_sub = p.track_count.map(|n| lang.tracks(n as usize));
+            let mut info = col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(label(p.title.clone(), TextStyle::new(15.0, 580.0).family(th::SANS).lh(19.0), th::text()).truncate().min_w(0.0));
+            if let Some(sub) = count_sub {
+                info = info.child(label(sub, TextStyle::new(12.0, 440.0).family(th::SANS).lh(15.0), th::text2()).truncate().min_w(0.0));
+            }
+            entries.push(Entry::Row(
+                row()
+                    .key(format!("tm-pl-{uid}-{kind}"))
+                    .role("button")
+                    .label(p.title.as_str())
+                    .w_full()
+                    .h(58.0)
+                    .px(10.0)
+                    .gap(12.0)
+                    .radius(13.0)
+                    .items_center()
+                    .cursor(Cursor::Pointer)
+                    .hov(th::glass_hover())
+                    .glow_press(13.0)
+                    .on_press(move |s: &mut State| s.add_to_playlist(uid, kind, &title, &tr))
+                    .child(kit::cover_sm(s, p.cover_template(), 44.0, 10.0))
+                    .child(info)
+                    .child(icon(&icons::PLUS, 16.0).color(th::text3())),
+            ));
+        }
+    }
+    (header, entries)
+}
+
 pub fn overlay(s: &State, cx: &Cx<State>, w: f32, h: f32) -> El {
     let Some(m) = &s.track_menu else { return el() };
+    kit::begin_menu_measure();
     let (list, add_at) = track_entries(s, m);
-    let flow = place(cx, &m.anchor, height(&list), w, h);
+    let menu_w = kit::finish_menu_measure().clamp(216.0, 340.0).min((w - 2.0 * EDGE).max(216.0));
+    if kit::is_mobile() {
+        if m.pl_pinned {
+            let (pl_header, pl_entries) = mobile_playlist_picker(s, &m.track);
+            return bottom_sheet("tmenu", s.tmenu.t, s.tmenu_open, s.tmenu_open, h, s.sheet_drag.t, Some(pl_header), pl_entries, State::close_track_menu);
+        }
+        let header = mobile_track_header(s, &m.track);
+        return bottom_sheet("tmenu", s.tmenu.t, s.tmenu_open, s.tmenu_open, h, s.sheet_drag.t, Some(header), list, State::close_track_menu);
+    }
+    let flow = place_w(cx, &m.anchor, menu_w, height(&list), w, h);
     let row_off = add_at.map(|idx| PAD + list[..idx].iter().map(Entry::height).sum::<f32>());
     // The card keeps its dismissal scrim (`open`) but is not modal itself: the modal lives on
     // the root below, which holds the main menu and the submenu together. A modal card plus a
@@ -244,7 +421,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, w: f32, h: f32) -> El {
     // The scrim matters because the root modal cannot dismiss on an outside click: the root
     // spans the whole window, so no point is ever outside it. The scrim under the cards is
     // what closes the menu when the press lands anywhere else.
-    let main = flow_menu("tmenu", s.tmenu.t, s.tmenu_open, false, &flow, list, State::close_track_menu);
+    let main = flow_menu("tmenu", s.tmenu.t, s.tmenu_open, false, h, s.sheet_drag.t, &flow, list, State::close_track_menu);
     let show_sub = (m.pl_hover || m.pl_panel_hover || m.pl_bridge_hover || m.pl_pinned) && s.tmenu_open;
     // The root wraps the main menu whether or not the submenu is shown. Reparenting the main
     // menu when the submenu appears would drop the row's hover and reopen it in a loop.
@@ -260,14 +437,16 @@ pub fn overlay(s: &State, cx: &Cx<State>, w: f32, h: f32) -> El {
         root = root.modal(true, State::close_track_menu);
     }
     let Some(row_off) = row_off.filter(|_| show_sub) else { return root };
+    kit::begin_menu_measure();
     let sub = playlist_choices(s, &m.track);
+    let sub_w = kit::finish_menu_measure().clamp(204.0, 320.0).min((w - 2.0 * EDGE).max(204.0));
     let sub_h = height(&sub);
     let [tx, ty, tw, _] = flow.to;
     let row_y = ty + row_off;
-    let on_right = tx + tw + 8.0 + W + EDGE <= w;
-    let sub_x = if on_right { tx + tw + 8.0 } else { (tx - W - 8.0).clamp(EDGE, (w - W - EDGE).max(EDGE)) };
+    let on_right = tx + tw + 8.0 + sub_w + EDGE <= w;
+    let sub_x = if on_right { tx + tw + 8.0 } else { (tx - sub_w - 8.0).clamp(EDGE, (w - sub_w - EDGE).max(EDGE)) };
     let sub_y = row_y.clamp(EDGE, (h - sub_h - EDGE).max(EDGE));
-    let mut items = col().key("tm-sub-items").w(W).h(sub_h).padding(PAD).transition(rune::Transition::none());
+    let mut items = col().key("tm-sub-items").w(sub_w).h(sub_h).padding(PAD).transition(rune::Transition::none());
     for entry in sub {
         items = items.child(match entry {
             Entry::Row(r) => r,
@@ -280,13 +459,14 @@ pub fn overlay(s: &State, cx: &Cx<State>, w: f32, h: f32) -> El {
     let panel = el()
         .key("tm-sub-card")
         .absolute(sub_x, sub_y)
-        .w(W)
+        .w(sub_w)
         .h(sub_h)
         .radius(RADIUS)
+        .continuous_corners()
         .shadow(14.0, 36.0, shadow_col)
         .children(frost(RADIUS, 1.0))
         .transition(rune::Transition::none())
-        .hover_delays(std::time::Duration::ZERO, std::time::Duration::from_millis(300))
+        .hover_delays(std::time::Duration::ZERO, std::time::Duration::from_millis(360))
         .on_hover_change(|s: &mut State, over: bool, _tx: &mut rune::Tx| {
             if let Some(m) = &mut s.track_menu {
                 m.pl_panel_hover = over;
@@ -305,11 +485,11 @@ pub fn overlay(s: &State, cx: &Cx<State>, w: f32, h: f32) -> El {
     let bridge_h = (row_y + MENU_ROW).max(sub_y + sub_h) - bridge_y;
     let bridge = el()
         .key("tm-sub-bridge")
-        .absolute(if on_right { tx + tw } else { sub_x + W }, bridge_y)
+        .absolute(if on_right { tx + tw } else { sub_x + sub_w }, bridge_y)
         .w(8.0)
         .h(bridge_h)
         .transition(rune::Transition::none())
-        .hover_delays(std::time::Duration::ZERO, std::time::Duration::from_millis(300))
+        .hover_delays(std::time::Duration::ZERO, std::time::Duration::from_millis(360))
         .on_hover_change(|s: &mut State, over: bool, _tx: &mut rune::Tx| {
             if let Some(m) = &mut s.track_menu {
                 m.pl_bridge_hover = over;

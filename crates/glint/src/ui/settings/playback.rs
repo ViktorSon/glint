@@ -4,7 +4,7 @@
 use rune::{Cursor, Drag, El, Tx, col, el, icon, row};
 use ym_audio::{BANDS, MAX_GAIN_DB};
 
-use super::{ROW_PAD, figure, group, item, item_below, segmented, toggle};
+use super::{ROW_PAD, figure, group, item, item_below, item_responsive, segmented, toggle};
 use crate::app::{Popover, State};
 use crate::i18n::{Lang, S};
 use crate::store::{MiniStyle, PlayerLayout, QualityPref};
@@ -38,9 +38,9 @@ pub(super) fn sound(s: &State, k: &rune_kit::Kit) -> Vec<El> {
     vec![
         group(
             "set-sound",
-            None,
+            kit::is_mobile().then(|| S::SetSound.get(lang)),
             vec![
-                item(S::Quality.get(lang), None, q),
+                item_responsive(S::Quality.get(lang), None, q),
                 item(S::FckCensor.get(lang), Some(S::FckCensorNote.get(lang)), censor),
                 item(S::PlayOnLaunch.get(lang), None, launch),
             ],
@@ -52,15 +52,6 @@ pub(super) fn sound(s: &State, k: &rune_kit::Kit) -> Vec<El> {
 
 pub(super) fn player(s: &State, k: &rune_kit::Kit) -> Vec<El> {
     let lang = s.lang;
-    let style = segmented(
-        k,
-        &[S::PlayerStyleClassic.get(lang), S::PlayerStyleCard.get(lang)],
-        usize::from(s.settings.stage.card),
-        |s, i| {
-            s.settings.stage.card = i == 1;
-            s.mark_settings_dirty();
-        },
-    );
     let layouts = [PlayerLayout::Auto, PlayerLayout::Comfortable, PlayerLayout::Compact, PlayerLayout::Cover];
     let layout = segmented(
         k,
@@ -72,8 +63,7 @@ pub(super) fn player(s: &State, k: &rune_kit::Kit) -> Vec<El> {
         },
     );
     let mut screen = vec![
-        item(S::PlayerStyle.get(lang), None, style),
-        item(S::PlayerLayout.get(lang), None, layout),
+        item_responsive(S::PlayerLayout.get(lang), None, layout),
     ];
     // The player backdrop shader keeps its own switch; it is not the removed global one.
     let stage_fx = toggle(k, s.settings.stage.effects > 0, S::Effects.get(lang), |s| {
@@ -107,15 +97,15 @@ fn backdrop_rows(s: &State, k: &rune_kit::Kit) -> Vec<El> {
         .role("button")
         .label(S::BdRemove.get(lang))
         .help(S::BdRemove.get(lang))
-        .w(28.0)
-        .h(28.0)
-        .radius(7.0)
+        .w(30.0)
+        .h(30.0)
+        .radius(15.0)
         .center()
-        .fill(th::glass_fill())
-        .border(1.0, th::glass_border())
+        .fill(th::chip_fill(1.0))
+        .border(1.0, th::chip_border(1.0))
         .cursor(Cursor::Pointer)
-        .hov(th::glass_hover())
-        .glow_press(7.0)
+        .hov(th::chip_hover())
+        .glow_press(15.0)
         .on_press(|s: &mut State| s.drop_backdrop())
         .child(icon(&icons::CLOSE, 13.0).color(th::text2()));
     let buttons = row().gap(6.0).items_center().child(pick("bd-change", S::BdChange.get(lang))).child(remove);
@@ -167,20 +157,20 @@ pub(in crate::ui) fn level_w(key: &str, value: f32, lw: f32, set: impl Fn(&mut S
         .child(el().absolute((lw * v - 6.5).clamp(0.0, lw - 13.0), 4.5).w(13.0).h(13.0).radius(6.5).fill(ink))
 }
 
-fn lyrics(s: &State, k: &rune_kit::Kit) -> El {
+pub(super) fn lyrics(s: &State, k: &rune_kit::Kit) -> El {
     let lang = s.lang;
     let word_lyrics = toggle(k, s.settings.word_lyrics, S::WordLyrics.get(lang), |s| s.set_word_lyrics(!s.settings.word_lyrics));
     let font = s.settings.lyric_look.font;
-    let faces = segmented(k, &["Commissioner", "Mustica Pro", "Cormorant"], usize::from(font), |s, i| {
+    let faces = segmented(k, &["Commissioner", "Onest", "Cormorant"], usize::from(font), |s, i| {
         s.settings.lyric_look.font = i as u8;
         s.mark_settings_dirty();
     });
     let mut rows = vec![
         item(S::WordLyrics.get(lang), None, word_lyrics),
-        item(S::LyricsFont.get(lang), None, faces),
+        item_responsive(S::LyricsFont.get(lang), None, faces),
     ];
     for (j, (name, opts)) in menu::lyric_rows().into_iter().enumerate() {
-        rows.push(item(name.get(lang), None, look_choice(s, k, 1 + j, opts)));
+        rows.push(item_responsive(name.get(lang), None, look_choice(s, k, 1 + j, opts)));
     }
     group("set-lyrics", Some(S::SetLyrics.get(lang)), rows, None)
 }

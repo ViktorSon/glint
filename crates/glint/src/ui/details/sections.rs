@@ -10,10 +10,10 @@ use crate::app::{Load, Page, Sheet, State};
 use crate::i18n::S;
 use crate::theme as th;
 
-const SIM_MIN_W: f32 = 100.0;
-const SIM_PIC: f32 = 68.0;
-const SIM_H: f32 = SIM_PIC + 10.0 + 36.0;
-const SIM_GAP: f32 = 10.0;
+const SIM_MIN_W: f32 = 88.0;
+const SIM_PIC: f32 = 58.0;
+const SIM_H: f32 = SIM_PIC + 8.0 + 34.0;
+const SIM_GAP: f32 = 8.0;
 const PHOTO_COLS: usize = 3;
 const PHOTO_MAX: usize = 6;
 const UP: u32 = 0x4fd18b;
@@ -50,7 +50,7 @@ fn bones(key: &str, n: usize, width: f32) -> El {
 
 /// Clickable row leading to a release page or external link.
 fn lead_row(key: &str, pic: El, title: String, sub: Option<String>, out: bool, width: f32) -> El {
-    let text_w = width - 20.0 - 52.0 - 24.0 - 20.0;
+    let text_w = (width - 44.0 - 24.0 - 20.0).max(80.0);
     let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(label(title, th::BODY_M, th::text()).truncate().w(text_w));
     if let Some(sub) = sub.filter(|x| !x.is_empty()) {
         words = words.child(label(sub, th::SMALL, th::text3()).truncate().w(text_w));
@@ -58,25 +58,24 @@ fn lead_row(key: &str, pic: El, title: String, sub: Option<String>, out: bool, w
     row()
         .key(key.to_owned())
         .role("link")
-        .w(width)
-        .px(10.0)
-        .py(10.0)
+        .w(width + 16.0)
+        .mx(-8.0)
+        .px(8.0)
+        .py(6.0)
         .gap(12.0)
         .items_center()
-        .radius(16.0)
+        .radius(13.0)
         .cursor(Cursor::Pointer)
-        .fill(th::glass_fill())
-        .border(1.0, th::glass_border())
         .hov(th::glass_hover())
-        .glow_press(16.0)
+        .glow_press(13.0)
         .hov_group()
         .child(pic)
         .child(words)
-        .child(row().w(20.0).h(20.0).center().child(rune::icon(if out { &icons::EXTERNAL } else { &icons::CHEVRON_RIGHT }, 16.0).color(th::text3()).gcol(th::text())))
+        .child(row().w(20.0).h(20.0).center().child(rune::icon(if out { &icons::EXTERNAL } else { &icons::CHEVRON_RIGHT }, 15.0).color(th::text3()).gcol(th::text())))
 }
 
 fn glyph_disc(ic: &'static rune::Icon, fill: Color) -> El {
-    row().w(52.0).h(52.0).radius(26.0).center().fill(fill).child(rune::icon(ic, 20.0).color(th::rgb(0xffffff)))
+    row().w(44.0).h(44.0).radius(22.0).center().fill(fill).child(rune::icon(ic, 18.0).color(th::rgb(0xffffff)))
 }
 
 fn credits(s: &State, t: &Track, width: f32) -> El {
@@ -115,7 +114,7 @@ fn release(s: &State, t: &Track, width: f32) -> Option<El> {
         sub.push(format!("{n} {}", S::Tracks.get(lang).to_lowercase()));
     }
     let page = Page::Album(al.id.clone());
-    let pic = el().w(52.0).h(52.0).radius(10.0).child(kit::cover_sm(s, al.cover_template().or(t.cover_template()), 52.0, 10.0));
+    let pic = el().w(44.0).h(44.0).radius(10.0).child(kit::cover_sm(s, al.cover_template().or(t.cover_template()), 44.0, 10.0));
     let r = lead_row("sheet-release", pic, al.title.clone(), Some(sub.join(" · ")), false, width).on_press(move |s: &mut State| go_to(s, page.clone()));
     Some(section("sheet-release-sec", S::FromRelease.get(lang), r))
 }
@@ -223,6 +222,35 @@ fn similar(s: &State, width: f32) -> Option<El> {
     Some(section("sheet-similar-sec", S::SimilarArtists.get(s.lang), grid))
 }
 
+fn track_facts(s: &State, t: &Track, width: f32) -> Option<El> {
+    let lang = s.lang;
+    let al = t.albums.first();
+    let mut facts: Vec<(&'static str, String)> = Vec::new();
+    if let Some(date) = al.and_then(|a| a.release_date.as_deref()).filter(|d| !d.is_empty()) {
+        facts.push((S::ReleaseDate.get(lang), crate::i18n::release_date(date, lang)));
+    } else if let Some(y) = al.and_then(|a| a.year) {
+        facts.push((S::Year.get(lang), y.to_string()));
+    }
+    if let Some(g) = al.and_then(|a| a.genre.as_deref()).filter(|g| !g.is_empty()) {
+        facts.push((S::Genre.get(lang), crate::genre::name(g, lang)));
+    }
+    if let Some(ms) = t.duration_ms {
+        facts.push((S::Duration.get(lang), crate::player::fmt_time(ms)));
+    }
+    if facts.is_empty() {
+        return None;
+    }
+    let gap = 16.0;
+    let half = ((width - gap) * 0.5).floor();
+    let grid = row()
+        .key("sheet-track-facts")
+        .w(width)
+        .gap(gap)
+        .flex_wrap()
+        .children(facts.into_iter().enumerate().map(|(i, (n, v))| fact_line(format!("sheet-tfact-{i}"), n, v, half)));
+    Some(section("sheet-track-facts-sec", S::Details.get(lang), grid))
+}
+
 fn page_facts(s: &State, width: f32) -> Option<El> {
     let lang = s.lang;
     let d = &s.detail;
@@ -230,9 +258,18 @@ fn page_facts(s: &State, width: f32) -> Option<El> {
     let mut facts: Vec<(&'static str, String)> = d
         .facts
         .iter()
-        .filter(|(n, _)| !matches!(n, S::Description | S::SimilarArtists | S::MonthlyListeners) && !(has_release_date && *n == S::Year))
+        .filter(|(n, _)| {
+            !matches!(n, S::Description | S::SimilarArtists | S::MonthlyListeners)
+                && !(has_release_date && *n == S::Year)
+        })
         .map(|(n, v)| (n.get(lang), v.clone()))
         .collect();
+    if !has_release_date
+        && !d.facts.iter().any(|(n, _)| *n == S::Year)
+        && let Some(y) = d.year
+    {
+        facts.insert(0, (S::Year.get(lang), y.to_string()));
+    }
     if !d.labels.is_empty() {
         let name = if d.labels.len() > 1 { S::Labels } else { S::Label };
         facts.push((name.get(lang), d.labels.join(", ")));
@@ -261,6 +298,7 @@ pub(super) fn sections(s: &State, what: &Sheet, width: f32) -> Vec<El> {
     match what {
         Sheet::Track(t) => {
             out.push(credits(s, t, width));
+            out.extend(track_facts(s, t, width));
             out.extend(release(s, t, width));
         }
         Sheet::Page if s.detail.is_artist => {

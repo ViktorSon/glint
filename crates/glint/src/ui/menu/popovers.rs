@@ -1,12 +1,8 @@
 //! List popovers: liked/detail actions, pinned items, download manager, waves, sort, quality, and EQ presets.
 
-use std::borrow::Cow;
-use std::collections::HashSet;
-use std::rc::Rc;
+use rune::{Cursor, Transition, col, el, icon, row};
 
-use rune::{Cursor, El, Transition, col, el, icon, row};
-
-use super::{Entry, HEAD};
+use super::Entry;
 use crate::app::{AlbumSort, ArtistSort, CardMenu, DiscKind, DiscSort, DownloadState, LibTab, Page, PinnedItem, PlaylistSort, Sheet, Source, State, Station, TrackSort, WaveChoice};
 use crate::i18n::S;
 use crate::store::QualityPref;
@@ -16,8 +12,6 @@ use crate::ui::{
     kit::{self, GlowPress as _, Hover as _, ListSrc, label, menu_row},
     np_icons, settings,
 };
-
-const DOWNLOAD_ROW_H: f32 = 44.0;
 
 pub(super) fn liked_entries(s: &State) -> Vec<Entry> {
     let lang = s.lang;
@@ -29,6 +23,16 @@ pub(super) fn liked_entries(s: &State) -> Vec<Entry> {
         }
     };
     if !tracks.is_empty() {
+        if kit::is_mobile() {
+            let sort_lbl = match lang {
+                crate::i18n::Lang::Ru => format!("Сортировка: {}", s.library.sort.name().get(lang)),
+                crate::i18n::Lang::En => format!("Sort: {}", s.library.sort.name().get(lang)),
+            };
+            out.push(Entry::Row(menu_row("la-sort", &icons::SORT, &sort_lbl, s.library.sort != TrackSort::Original).on_press(|s: &mut State| {
+                s.open_popover(crate::app::Popover::LibSort { anchor: "lib-more".into() });
+            })));
+            group(&mut out);
+        }
         out.push(Entry::Row(menu_row("la-wave", &icons::SPARKLE, S::WaveByCollection.get(lang), false).on_press(|s: &mut State| {
             s.close_popover();
             let title = S::LikedTracks.get(s.lang).to_owned();
@@ -39,9 +43,19 @@ pub(super) fn liked_entries(s: &State) -> Vec<Entry> {
             let list = s.list(ListSrc::Liked);
             s.play_all(list, true);
         })));
+        let (_, dl_active, _) = s.download_progress_of(tracks);
         let settled = s.downloads_settled(tracks);
         let any_kept = tracks.iter().any(|t| matches!(s.downloads.get(&t.id), Some(DownloadState::Done)));
-        if !settled {
+        if dl_active > 0 {
+            let cancel_lbl = match lang {
+                crate::i18n::Lang::Ru => "Отменить скачивание",
+                crate::i18n::Lang::En => "Cancel download",
+            };
+            out.push(Entry::Row(menu_row("la-dl-cancel", &icons::CLOSE, cancel_lbl, false).on_press(|s: &mut State| {
+                s.close_popover();
+                s.cancel_active_downloads();
+            })));
+        } else if !settled {
             out.push(Entry::Row(menu_row("la-download", &icons::DOWNLOAD, S::DownloadAllLiked.get(lang), false).on_press(|s: &mut State| {
                 s.close_popover();
                 let list = s.library.tracks.get().cloned().unwrap_or_default();
@@ -172,16 +186,28 @@ pub(super) fn action_entries(s: &State) -> Vec<Entry> {
         } else {
             &d.tracks
         };
+        let (_, dl_active, _) = s.download_progress_of(download_tracks);
         let downloaded = s.downloads_settled(download_tracks);
-        let (ic, name) = if downloaded { (&icons::TRASH, S::DeleteDownload) } else { (&icons::DOWNLOAD, S::DownloadAll) };
-        out.push(Entry::Row(menu_row("da-download", ic, name.get(lang), false).on_press(move |s: &mut State| {
-            s.close_popover();
-            if downloaded {
-                s.delete_detail_downloads();
-            } else {
-                s.download_detail();
-            }
-        })));
+        if dl_active > 0 {
+            let cancel_lbl = match lang {
+                crate::i18n::Lang::Ru => "Отменить скачивание",
+                crate::i18n::Lang::En => "Cancel download",
+            };
+            out.push(Entry::Row(menu_row("da-dl-cancel", &icons::CLOSE, cancel_lbl, false).on_press(|s: &mut State| {
+                s.close_popover();
+                s.cancel_active_downloads();
+            })));
+        } else {
+            let (ic, name) = if downloaded { (&icons::TRASH, S::DeleteDownload) } else { (&icons::DOWNLOAD, S::DownloadAll) };
+            out.push(Entry::Row(menu_row("da-download", ic, name.get(lang), false).on_press(move |s: &mut State| {
+                s.close_popover();
+                if downloaded {
+                    s.delete_detail_downloads();
+                } else {
+                    s.download_detail();
+                }
+            })));
+        }
         out.push(Entry::Row(menu_row("da-next", &icons::QUEUE_NEXT, S::PlayAllNext.get(lang), false).on_press(|s: &mut State| {
             s.close_popover();
             let list = s.detail.tracks.clone();
@@ -236,39 +262,43 @@ pub(super) fn action_entries(s: &State) -> Vec<Entry> {
             tx.focus_when_shown("name-field", false);
         })));
         let private = d.playlist_private;
+        let mobile = kit::is_mobile();
         let accent = s.pal().accent;
         let label_text = S::PrivatePlaylist.get(lang);
+        let (sw_w, sw_h, knob) = if mobile { (40.0, 24.0, 18.0) } else { (34.0, 20.0, 16.0) };
         let switch_track = row()
-            .w(34.0)
-            .h(20.0)
-            .px(2.0)
-            .radius(10.0)
+            .w(sw_w)
+            .h(sw_h)
+            .px(if mobile { 3.0 } else { 2.0 })
+            .radius(sw_h * 0.5)
             .items_center()
             .fill(if private { accent } else { th::veil(0.20) })
             .child(
-                el().w(16.0)
-                    .h(16.0)
-                    .radius(8.0)
+                el().w(knob)
+                    .h(knob)
+                    .radius(knob * 0.5)
                     .fill(th::rgb(0xffffff))
-                    .offset(if private { 14.0 } else { 0.0 }, 0.0),
+                    .offset(if private { sw_w - knob - if mobile { 6.0 } else { 4.0 } } else { 0.0 }, 0.0),
             );
+        let row_r = if mobile { 13.0 } else { 11.0 };
+        let label_style = if mobile { rune::TextStyle::new(15.5, 480.0).family(th::SANS).lh(21.0) } else { th::BODY };
         let toggle_row = row()
             .key("da-private")
             .role("switch")
             .label(label_text)
             .checked(private)
             .w_full()
-            .h(kit::MENU_ROW)
-            .px(11.0)
-            .gap(10.0)
-            .radius(11.0)
+            .h(kit::menu_row_h())
+            .px(if mobile { 14.0 } else { 11.0 })
+            .gap(if mobile { 14.0 } else { 10.0 })
+            .radius(row_r)
             .items_center()
             .cursor(Cursor::Pointer)
             .hov(th::glass_hover())
-            .glow_press(11.0)
+            .glow_press(row_r)
             .on_press(move |s: &mut State| s.toggle_playlist_visibility(uid, kind))
-            .child(icon(&icons::LOCK, 16.0).color(th::text2()))
-            .child(label(label_text, th::BODY, th::text()).grow(1.0).min_w(0.0).truncate())
+            .child(icon(&icons::LOCK, if mobile { 20.0 } else { 16.0 }).color(th::text2()))
+            .child(label(label_text, label_style, th::text()).grow(1.0).min_w(0.0).truncate())
             .child(switch_track);
         out.push(Entry::Row(toggle_row));
         out.push(Entry::Row(menu_row("da-delete", &icons::TRASH, S::DeletePlaylist.get(lang), false).on_press(move |s: &mut State| s.ask_delete_playlist(uid, kind))));
@@ -358,104 +388,143 @@ pub(super) fn pinned_entries(s: &State, item: &PinnedItem) -> Vec<Entry> {
     out
 }
 
-pub(super) fn download_entries(s: &State) -> Vec<Entry> {
-    if s.downloads.is_empty() {
-        return vec![download_head(s), Entry::Block(label(S::Nothing.get(s.lang), th::BODY, th::text2()).px(12.0).py(10.0), 42.0)];
-    }
-    let mut seen: HashSet<&str> = HashSet::with_capacity(s.downloads.len());
-    let mut ids: Vec<String> = Vec::with_capacity(s.downloads.len());
-    for id in &s.download_order {
-        if s.downloads.contains_key(id) && seen.insert(id.as_str()) {
-            ids.push(id.clone());
-        }
-    }
-    for id in s.downloads.keys() {
-        if seen.insert(id.as_str()) {
-            ids.push(id.clone());
-        }
-    }
-    const LIST_H: f32 = 220.0;
-    let total_h = ids.len() as f32 * DOWNLOAD_ROW_H;
-    let list_h = total_h.min(LIST_H);
-    let ids: Rc<[String]> = ids.into();
-    let row_ids = Rc::clone(&ids);
-    let rows = col().key("download-manager-list").w_full().growth(rune::GrowthSpec::default()).virtual_rows(
-        ids.len(),
-        DOWNLOAD_ROW_H,
-        move |_: &State, i| Cow::Owned(row_ids[i].clone()),
-        move |s: &State, i| download_row(s, &ids[i]),
-    );
-    let scroll = col().key("download-manager-scroll").w_full().h(list_h).scroll(rune::ScrollSpec { stick_bottom: false }).child(rows);
-    vec![download_head(s), Entry::Block(scroll, list_h)]
-}
+const SLEEP_STOPS: &[u32] = &[5, 10, 15, 20, 30, 45, 60, 90, 120];
 
-fn download_row(s: &State, id: &str) -> El {
-    let Some(state) = s.downloads.get(id).copied() else { return el().h(DOWNLOAD_ROW_H) };
-    let title = s.download_titles.get(id).cloned().unwrap_or_else(|| id.to_owned());
-    let downloaded = matches!(state, DownloadState::Done).then(|| s.downloaded_tracks.get(id)).flatten();
-    let status = match state {
-        DownloadState::Downloading => S::DownloadInProgress,
-        DownloadState::Done => S::DownloadDone,
-        DownloadState::Failed => S::DownloadFailed,
-    };
-    let why = matches!(state, DownloadState::Failed).then(|| s.download_why(id)).flatten();
-    let status_text = match why {
-        Some(why) => format!("{} · {why}", status.get(s.lang)),
-        None => status.get(s.lang).to_owned(),
-    };
-    let glyph_icon = match state {
-        DownloadState::Downloading => &icons::SPINNER,
-        DownloadState::Failed if s.download_errors.get(id).is_some_and(|f| f.lasting()) => &icons::ALERT,
-        DownloadState::Done | DownloadState::Failed => &icons::DOWNLOAD,
-    };
-    let color = match state {
-        DownloadState::Downloading => th::text2(),
-        DownloadState::Done => th::rgb(0x4bd27e),
-        DownloadState::Failed => th::rgb(0xf18a8a),
-    };
-    let glyph =
-        if matches!(state, DownloadState::Downloading) { kit::spin(icon(glyph_icon, 12.0).color(color)) } else { icon(glyph_icon, 12.0).color(color) };
-    let mut row = row().key(format!("download-manager-{id}")).role("button").label(title.as_str()).w_full().h(DOWNLOAD_ROW_H).px(10.0).gap(10.0).items_center();
-    if let Some(track) = downloaded {
-        let open_track = track.clone();
-        let destination = track.albums.first().map(|album| Page::Album(album.id.clone())).or_else(|| track.artists.first().map(|artist| Page::Artist(artist.id.clone())));
-        row = row
-            .cursor(Cursor::Pointer)
-            .hov(th::veil(0.05))
-            .on_press(move |s: &mut State| {
-                s.close_popover();
-                if let Some(page) = destination.clone() {
-                    s.go(page);
-                } else {
-                    s.open_sheet(Sheet::Track(Box::new(open_track.clone())));
-                }
-            })
-            .child(kit::cover_sm(s, track.cover_template(), 32.0, 8.0));
+pub(super) fn sleep_timer_entries(s: &State) -> Vec<Entry> {
+    let lang = s.lang;
+    let touch = crate::ui::ds::is_touch();
+    let active = s.sleep_timer_active();
+    let eot = s.sleep_end_of_track;
+    let rem = s.sleep_remaining_mins();
+    let accent = s.pal().accent;
+    let unit = S::SleepMinShort.get(lang);
+
+    let mut out: Vec<Entry> = Vec::new();
+    let mut head = row()
+        .key("sl-head")
+        .w_full()
+        .h(if touch { 40.0 } else { 34.0 })
+        .px(12.0)
+        .gap(8.0)
+        .items_center()
+        .child(icon(&icons::MOON, 15.5).color(if active { accent } else { th::text2() }))
+        .child(label(S::SleepTimer.get(lang), rune::TextStyle::new(15.0, 680.0).family(th::SANS).lh(19.0), th::text()))
+        .child(el().grow(1.0));
+    if active {
+        let badge_txt = if eot {
+            S::SleepEndOfTrack.get(lang).to_owned()
+        } else if let Some(m) = rem {
+            format!("{m} {unit}")
+        } else {
+            String::new()
+        };
+        if !badge_txt.is_empty() {
+            head = head.child(label(badge_txt, rune::TextStyle::new(12.0, 620.0).family(th::SANS).lh(15.0), accent));
+        }
     }
-    row = row.child(
-        col()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(1.0)
-            .child(label(title, th::BODY_M, th::text()).truncate())
-            .child(rune::row().gap(4.0).items_center().child(glyph).child(label(status_text, th::SMALL, th::text3()).truncate().min_w(0.0)).min_w(0.0)),
-    );
-    if let Some(track) = downloaded {
-        let track = track.clone();
-        row = row.child(
-            kit::ibtn(format!("download-delete-{id}"), &icons::TRASH, 17.0, 30.0, th::text3(), S::DeleteDownload.get(s.lang))
-                .on_press(move |s: &mut State| s.ask_delete_download(track.clone())),
+    out.push(Entry::Head(head));
+    out.push(Entry::Divider);
+
+    let row_h = if touch { 46.0 } else { kit::MENU_ROW };
+    let row_r = if touch { 12.0 } else { 10.0 };
+    let row_px = 12.0;
+
+    if active {
+        let off_txt = match lang {
+            crate::i18n::Lang::Ru => "Выключить таймер",
+            crate::i18n::Lang::En => "Turn off timer",
+        };
+        let off_col = th::rgb(0xff6b5e);
+        out.push(Entry::Row(
+            row()
+                .key("sl-off")
+                .role("button")
+                .label(off_txt)
+                .w_full()
+                .h(row_h)
+                .px(row_px)
+                .gap(10.0)
+                .radius(row_r)
+                .items_center()
+                .cursor(Cursor::Pointer)
+                .hov(off_col.alpha(0.12))
+                .glow_press(row_r)
+                .on_press(|s: &mut State| {
+                    s.close_popover();
+                    s.clear_sleep_timer();
+                })
+                .child(icon(&icons::CLOSE, 16.0).color(off_col))
+                .child(label(off_txt, th::BODY_M, off_col).grow(1.0).min_w(0.0).truncate()),
+        ));
+    }
+
+    out.push(Entry::Row(
+        row()
+            .key("sl-eot")
+            .role("radio")
+            .label(S::SleepEndOfTrack.get(lang))
+            .checked(eot)
+            .w_full()
+            .h(row_h)
+            .px(row_px)
+            .gap(10.0)
+            .radius(row_r)
+            .items_center()
+            .cursor(Cursor::Pointer)
+            .fill(if eot { th::veil(0.085) } else { rune::Color::TRANSPARENT })
+            .hov(th::glass_hover())
+            .glow_press(row_r)
+            .on_press(|s: &mut State| {
+                s.close_popover();
+                s.set_sleep_end_of_track();
+            })
+            .child(icon(&icons::NOTE, 16.0).color(if eot { accent } else { th::text2() }))
+            .child(label(S::SleepEndOfTrack.get(lang), crate::ui::ds::choice_text(eot), if eot { th::text() } else { th::text2() }).grow(1.0).min_w(0.0).truncate())
+            .children(eot.then(|| icon(&icons::CHECK, 15.0).color(th::text()))),
+    ));
+
+    out.push(Entry::Divider);
+
+    let mut list = col().key("sl-presets").w_full().gap(2.0);
+    for &mins in SLEEP_STOPS {
+        let on = !eot && rem == Some(mins);
+        let text = format!("{mins} {unit}");
+        list = list.child(
+            row()
+                .key(format!("sl-opt-{mins}"))
+                .role("radio")
+                .label(text.as_str())
+                .checked(on)
+                .w_full()
+                .h(row_h)
+                .px(row_px)
+                .gap(10.0)
+                .radius(row_r)
+                .items_center()
+                .cursor(Cursor::Pointer)
+                .fill(if on { th::veil(0.085) } else { rune::Color::TRANSPARENT })
+                .hov(th::glass_hover())
+                .glow_press(row_r)
+                .on_press(move |s: &mut State| {
+                    crate::haptic::tick();
+                    s.close_popover();
+                    s.set_sleep_minutes(mins);
+                })
+                .child(label(text, crate::ui::ds::choice_text(on), if on { th::text() } else { th::text2() }).grow(1.0).min_w(0.0))
+                .children(on.then(|| icon(&icons::CHECK, 15.0).color(th::text()))),
         );
     }
-    row
-}
 
-fn download_head(s: &State) -> Entry {
-    let folder = kit::ibtn("download-folder", &icons::FOLDER, 17.0, 30.0, th::text2(), S::OpenDownloads.get(s.lang)).on_press(|s: &mut State, tx: &mut rune::Tx| s.open_download_folder(tx));
-    let clear = kit::ibtn("download-clear", &icons::TRASH, 17.0, 30.0, th::text2(), S::ClearDownloadHistory.get(s.lang)).on_press(|s: &mut State| s.clear_download_history());
-    Entry::Head(
-        row().h(HEAD).w_full().px(10.0).items_center().child(label(S::DownloadManager.get(s.lang), th::SECTION, th::text())).child(el().grow(1.0)).child(folder).child(clear),
-    )
+    let list_h = if touch { 244.0 } else { 216.0 };
+    let scroll = col()
+        .key("sl-scroll")
+        .w_full()
+        .h(list_h)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .scroll_edge_fade(18.0)
+        .child(list);
+    out.push(Entry::Block(scroll, list_h));
+    out
 }
 
 pub(super) fn wave_entries(s: &State, choices: &[WaveChoice]) -> Vec<Entry> {
@@ -472,6 +541,9 @@ pub(super) fn wave_entries(s: &State, choices: &[WaveChoice]) -> Vec<Entry> {
                 Station::Album(_) => &icons::DISC,
                 Station::Collection => &icons::HEART,
             };
+            kit::note_menu_w(
+                14.0 + 20.0 + 18.0 + 10.0 + kit::measure_w(&c.kind, th::BODY).ceil() + 14.0 + kit::measure_w(&c.name, th::SMALL).min(150.0).ceil() + 12.0,
+            );
             Entry::Row(
                 row()
                     .key(format!("pw-{i}"))
@@ -516,73 +588,191 @@ pub(super) fn eq_entries(s: &State) -> Vec<Entry> {
         .collect()
 }
 
+fn choice_row_opt(key: String, lead: Option<&'static rune::Icon>, text: &str, on: bool, pick: impl Fn(&mut State) + 'static) -> Entry {
+    let touch = crate::ui::ds::is_touch();
+    let row_h = if touch { 52.0 } else { kit::MENU_ROW };
+    let px = if touch { 14.0 } else { 11.0 };
+    let r = if touch { 13.0 } else { 11.0 };
+    let ico_s = if touch { 18.0 } else { 15.0 };
+    let check_s = if touch { 17.0 } else { 15.0 };
+    if !touch {
+        let lead_w = if lead.is_some() { ico_s + 10.0 } else { 0.0 };
+        kit::note_menu_w(14.0 + px + 9.0 + lead_w + kit::measure_w(text, crate::ui::ds::choice_text(true)).ceil() + 10.0 + check_s + 14.0);
+    }
+    let el_row = row()
+        .key(key)
+        .role("radio")
+        .label(text)
+        .checked(on)
+        .w_full()
+        .h(row_h)
+        .pl(px)
+        .pr(if touch { 14.0 } else { 9.0 })
+        .gap(if touch { 12.0 } else { 10.0 })
+        .items_center()
+        .radius(r)
+        .cursor(Cursor::Pointer)
+        .fill(if on { th::veil(if touch { 0.095 } else { 0.08 }) } else { rune::Color::TRANSPARENT })
+        .hov(th::glass_hover())
+        .glow_press(r)
+        .on_press(move |s: &mut State| {
+            pick(s);
+            s.close_popover();
+        })
+        .children(lead.map(|ic| icon(ic, ico_s).color(if on { th::text() } else { th::text3() })))
+        .child(label(text.to_owned(), crate::ui::ds::choice_text(on), if on { th::text() } else { th::text2() }).grow(1.0).min_w(0.0).truncate())
+        .children(on.then(|| icon(&icons::CHECK, check_s).color(th::text())));
+    Entry::Block(el_row, row_h)
+}
+
 fn choice_row(key: String, text: &str, on: bool, pick: impl Fn(&mut State) + 'static) -> Entry {
-    Entry::Row(
-        row()
-            .key(key)
-            .role("radio")
-            .label(text)
-            .checked(on)
-            .w_full()
-            .h(kit::MENU_ROW)
-            .pl(11.0)
-            .pr(9.0)
-            .gap(10.0)
-            .items_center()
-            .radius(11.0)
-            .cursor(Cursor::Pointer)
-            .fill(if on { th::veil(0.08) } else { rune::Color::TRANSPARENT })
-            .hov(th::glass_hover())
-            .glow_press(11.0)
-            .on_press(move |s: &mut State| {
-                pick(s);
-                s.close_popover();
-            })
-            .child(label(text.to_owned(), th::BODY, if on { th::text() } else { th::text2() }).grow(1.0).min_w(0.0).truncate())
-            .children(on.then(|| icon(&icons::CHECK, 15.0).color(th::text()))),
-    )
+    choice_row_opt(key, None, text, on, pick)
+}
+
+fn choice_row_icon(key: String, lead: &'static rune::Icon, text: &str, on: bool, pick: impl Fn(&mut State) + 'static) -> Entry {
+    choice_row_opt(key, Some(lead), text, on, pick)
+}
+
+fn choice_sheet_title(key: &str, text: &str) -> Entry {
+    if crate::ui::ds::is_touch() {
+        Entry::Block(
+            row()
+                .key(key.to_owned())
+                .w_full()
+                .h(42.0)
+                .px(14.0)
+                .pb(6.0)
+                .items_end()
+                .child(label(text.to_owned(), crate::ui::ds::sheet_title(), th::text())),
+            42.0,
+        )
+    } else {
+        choice_caption(key, text)
+    }
 }
 
 fn choice_caption(key: &str, text: &str) -> Entry {
-    Entry::Block(row().key(key.to_owned()).w_full().h(24.0).px(10.0).items_end().pb(3.0).child(kit::caps(text, th::text3())), 24.0)
+    let touch = crate::ui::ds::is_touch();
+    let h = if touch { 30.0 } else { 24.0 };
+    Entry::Block(
+        row()
+            .key(key.to_owned())
+            .w_full()
+            .h(h)
+            .px(if touch { 14.0 } else { 10.0 })
+            .items_end()
+            .pb(4.0)
+            .child(kit::caps(text, th::text3())),
+        h,
+    )
+}
+
+fn track_sort_icon(o: TrackSort) -> &'static rune::Icon {
+    match o {
+        TrackSort::Title => &icons::SORT,
+        TrackSort::Artist => &icons::USER,
+        TrackSort::Album => &icons::DISC,
+        TrackSort::Original | TrackSort::Longest | TrackSort::Shortest => &icons::CLOCK,
+    }
+}
+
+fn playlist_sort_icon(o: PlaylistSort) -> &'static rune::Icon {
+    match o {
+        PlaylistSort::Title => &icons::SORT,
+        PlaylistSort::MostTracks => &icons::NOTE,
+        PlaylistSort::Recent | PlaylistSort::Longest => &icons::CLOCK,
+    }
+}
+
+fn album_sort_icon(o: AlbumSort) -> &'static rune::Icon {
+    match o {
+        AlbumSort::Recent | AlbumSort::Newest | AlbumSort::Oldest => &icons::CLOCK,
+        AlbumSort::Title => &icons::SORT,
+        AlbumSort::Artist => &icons::USER,
+    }
+}
+
+fn artist_sort_icon(o: ArtistSort) -> &'static rune::Icon {
+    match o {
+        ArtistSort::Recent => &icons::CLOCK,
+        ArtistSort::Name | ArtistSort::NameDesc => &icons::SORT,
+    }
+}
+
+fn disc_sort_icon(o: DiscSort) -> &'static rune::Icon {
+    match o {
+        DiscSort::Newest | DiscSort::Oldest => &icons::CLOCK,
+        DiscSort::Title => &icons::SORT,
+    }
 }
 
 pub(super) fn track_sort_entries(s: &State) -> Vec<Entry> {
     let now = s.detail.sort;
-    TrackSort::ALL
-        .into_iter()
-        .filter(|o| *o != TrackSort::Album || !matches!(s.detail.page, Some(Page::Album(_))))
-        .map(|o| choice_row(format!("sort-{o:?}"), o.name().get(s.lang), o == now, move |s: &mut State| s.set_track_sort(o)))
-        .collect()
+    let mut v = Vec::new();
+    if crate::ui::ds::is_touch() {
+        v.push(choice_sheet_title("tsort-title", S::SortBy.get(s.lang)));
+    }
+    v.extend(
+        TrackSort::ALL
+            .into_iter()
+            .filter(|o| *o != TrackSort::Album || !matches!(s.detail.page, Some(Page::Album(_))))
+            .map(|o| choice_row_icon(format!("sort-{o:?}"), track_sort_icon(o), o.name().get(s.lang), o == now, move |s: &mut State| s.set_track_sort(o))),
+    );
+    v
 }
 
 pub(super) fn lib_sort_entries(s: &State) -> Vec<Entry> {
     let lang = s.lang;
+    let touch = crate::ui::ds::is_touch();
+    if s.page == Page::Downloads || s.library.tab == LibTab::Downloads {
+        let now = s.library.dl_sort;
+        let mut v = Vec::new();
+        if touch {
+            v.push(choice_sheet_title("dlsort-title", S::SortBy.get(lang)));
+        }
+        v.extend(TrackSort::ALL.into_iter().map(|o| {
+            let text = if o == TrackSort::Original { S::SortRecent } else { o.name() }.get(lang);
+            choice_row_icon(format!("dlsort-{o:?}"), track_sort_icon(o), text, o == now, move |s: &mut State| {
+                s.library.dl_sort = o;
+                s.reset_scroll_key(LibTab::Downloads.scroll_key());
+                s.reset_scroll_key("downloads");
+            })
+        }));
+        return v;
+    }
     match s.library.tab {
         LibTab::Tracks => {
             let now = s.library.sort;
-            TrackSort::ALL
-                .into_iter()
-                .map(|o| {
-                    let label = if o == TrackSort::Original { S::SortRecent } else { o.name() }.get(lang);
-                    choice_row(format!("lsort-{o:?}"), label, o == now, move |s: &mut State| s.set_library_sort(o))
-                })
-                .collect()
+            let mut v = Vec::new();
+            if touch {
+                v.push(choice_sheet_title("lsort-title", S::SortBy.get(lang)));
+            }
+            v.extend(TrackSort::ALL.into_iter().map(|o| {
+                let text = if o == TrackSort::Original { S::SortRecent } else { o.name() }.get(lang);
+                choice_row_icon(format!("lsort-{o:?}"), track_sort_icon(o), text, o == now, move |s: &mut State| s.set_library_sort(o))
+            }));
+            v
         }
         LibTab::Playlists => {
             let now = s.library.playlist_sort;
-            PlaylistSort::ALL
-                .into_iter()
-                .map(|o| choice_row(format!("lplsort-{o:?}"), o.name().get(lang), o == now, move |s: &mut State| s.library.playlist_sort = o))
-                .collect()
+            let mut v = Vec::new();
+            if touch {
+                v.push(choice_sheet_title("lplsort-title", S::SortBy.get(lang)));
+            }
+            v.extend(
+                PlaylistSort::ALL
+                    .into_iter()
+                    .map(|o| choice_row_icon(format!("lplsort-{o:?}"), playlist_sort_icon(o), o.name().get(lang), o == now, move |s: &mut State| s.library.playlist_sort = o)),
+            );
+            v
         }
         LibTab::Albums => {
             let (now, kind) = (s.library.album_sort, s.library.album_kind);
-            let mut v = vec![choice_caption("lib-al-sort-cap", S::SortBy.get(lang))];
+            let mut v = vec![choice_sheet_title("lib-al-sort-cap", S::SortBy.get(lang))];
             v.extend(
                 AlbumSort::ALL
                     .into_iter()
-                    .map(|o| choice_row(format!("lalsort-{o:?}"), o.name().get(lang), o == now, move |s: &mut State| s.library.album_sort = o)),
+                    .map(|o| choice_row_icon(format!("lalsort-{o:?}"), album_sort_icon(o), o.name().get(lang), o == now, move |s: &mut State| s.library.album_sort = o)),
             );
             let albums = s.library.albums.get().map_or(&[][..], Vec::as_slice);
             let kinds: Vec<DiscKind> = DiscKind::ALL
@@ -592,16 +782,26 @@ pub(super) fn lib_sort_entries(s: &State) -> Vec<Entry> {
             if kinds.len() > 2 {
                 v.push(Entry::Divider);
                 v.push(choice_caption("lib-al-kind-cap", S::ShowKinds.get(lang)));
-                v.extend(kinds.into_iter().map(|k| choice_row(format!("lalkind-{k:?}"), k.name().get(lang), k == kind, move |s: &mut State| s.library.album_kind = k)));
+                v.extend(
+                    kinds
+                        .into_iter()
+                        .map(|k| choice_row_icon(format!("lalkind-{k:?}"), &icons::DISC, k.name().get(lang), k == kind, move |s: &mut State| s.library.album_kind = k)),
+                );
             }
             v
         }
         LibTab::Artists => {
             let now = s.library.artist_sort;
-            ArtistSort::ALL
-                .into_iter()
-                .map(|o| choice_row(format!("larsort-{o:?}"), o.name().get(lang), o == now, move |s: &mut State| s.library.artist_sort = o))
-                .collect()
+            let mut v = Vec::new();
+            if touch {
+                v.push(choice_sheet_title("larsort-title", S::SortBy.get(lang)));
+            }
+            v.extend(
+                ArtistSort::ALL
+                    .into_iter()
+                    .map(|o| choice_row_icon(format!("larsort-{o:?}"), artist_sort_icon(o), o.name().get(lang), o == now, move |s: &mut State| s.library.artist_sort = o)),
+            );
+            v
         }
         LibTab::Overview | LibTab::Downloads | LibTab::Dislikes => Vec::new(),
     }
@@ -610,8 +810,12 @@ pub(super) fn lib_sort_entries(s: &State) -> Vec<Entry> {
 pub(super) fn disc_sort_entries(s: &State) -> Vec<Entry> {
     let lang = s.lang;
     let (now, kind) = (s.detail.disc_sort, s.detail.disc_kind);
-    let mut v = vec![choice_caption("disc-sort-cap", S::SortBy.get(lang))];
-    v.extend(DiscSort::ALL.into_iter().map(|o| choice_row(format!("disc-{o:?}"), o.name().get(lang), o == now, move |s: &mut State| s.detail.disc_sort = o)));
+    let mut v = vec![choice_sheet_title("disc-sort-cap", S::SortBy.get(lang))];
+    v.extend(
+        DiscSort::ALL
+            .into_iter()
+            .map(|o| choice_row_icon(format!("disc-{o:?}"), disc_sort_icon(o), o.name().get(lang), o == now, move |s: &mut State| s.detail.disc_sort = o)),
+    );
     v.push(Entry::Divider);
     v.push(choice_caption("disc-kind-cap", S::ShowKinds.get(lang)));
     let albums = &s.detail.albums;
@@ -619,13 +823,16 @@ pub(super) fn disc_sort_entries(s: &State) -> Vec<Entry> {
         DiscKind::ALL
             .into_iter()
             .filter(|k| *k == DiscKind::All || *k == kind || albums.iter().any(|a| k.holds(a.kind.as_deref())))
-            .map(|k| choice_row(format!("disc-kind-{k:?}"), k.name().get(lang), k == kind, move |s: &mut State| s.detail.disc_kind = k)),
+            .map(|k| choice_row_icon(format!("disc-kind-{k:?}"), &icons::DISC, k.name().get(lang), k == kind, move |s: &mut State| s.detail.disc_kind = k)),
     );
     v
 }
 
 pub(super) fn quality_entries(s: &State) -> Vec<Entry> {
     let lang = s.lang;
+    let touch = crate::ui::ds::is_touch();
+    let row_h = if touch { 50.0 } else { kit::MENU_ROW };
+    let row_r = if touch { 13.0 } else { 10.0 };
     let max = crate::ui::dock::current_track_max_quality(s);
     [QualityPref::Saver, QualityPref::Balanced, QualityPref::Best]
         .into_iter()
@@ -634,7 +841,8 @@ pub(super) fn quality_entries(s: &State) -> Vec<Entry> {
             let selected = s.settings.quality == quality;
             let ink = if selected { th::text() } else { th::text2() };
             let detail = crate::ui::dock::quality_rate_text(quality, max, lang, true);
-            let check = row().w(16.0).h_full().center().children(selected.then(|| icon(&icons::CHECK, 14.0).color(th::text())));
+            kit::note_menu_w(14.0 + 24.0 + kit::measure_w(text, th::BODY_M).ceil() + 14.0 + kit::measure_w(&detail, th::MONO).ceil() + 10.0 + 16.0 + 12.0);
+            let check = row().w(16.0).h_full().center().children(selected.then(|| icon(&icons::CHECK, 15.0).color(th::text())));
             Entry::Row(
                 row()
                     .key(format!("quality-{quality:?}"))
@@ -642,21 +850,21 @@ pub(super) fn quality_entries(s: &State) -> Vec<Entry> {
                     .label(text)
                     .checked(selected)
                     .w_full()
-                    .h(kit::MENU_ROW)
-                    .pl(11.0)
-                    .pr(9.0)
-                    .gap(8.0)
+                    .h(row_h)
+                    .pl(12.0)
+                    .pr(10.0)
+                    .gap(10.0)
                     .items_center()
-                    .radius(10.0)
+                    .radius(row_r)
                     .cursor(Cursor::Pointer)
                     .fill(if selected { th::veil(0.085) } else { rune::Color::TRANSPARENT })
                     .hov(th::glass_hover())
-                    .glow_press(10.0)
+                    .glow_press(row_r)
                     .on_press(move |s: &mut State| {
                         s.set_quality(quality);
                         s.close_popover();
                     })
-                    .child(label(text, if selected { th::BODY_M } else { th::BODY }, ink).grow(1.0).min_w(0.0).truncate())
+                    .child(label(text, crate::ui::ds::choice_text(selected), ink).grow(1.0).min_w(0.0).truncate())
                     .child(label(detail, th::MONO, if selected { th::text2() } else { th::text3() }))
                     .child(check),
             )
@@ -669,12 +877,17 @@ pub(super) const UPDATE_W: f32 = 312.0;
 pub(super) fn update_entries(s: &State) -> Vec<Entry> {
     use crate::update::Ui;
     let lang = s.lang;
-    let (release, status, progress): (Option<&glint_update::Release>, String, Option<f32>) = match &s.update {
+    let (release, status, progress): (Option<&glint_update::ReleaseInfo>, String, Option<f32>) = match &s.update {
         Ui::Available(r) => (Some(r), S::UpdateMenuSub.get(lang).to_owned(), None),
-        Ui::Downloading { release, done, total } => {
-            let frac = if *total > 0 { (*done as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.0 };
-            let pct = (frac * 100.0).round() as u32;
-            (Some(release), format!("{} · {pct}%", S::UpdateDownloading.get(lang)), Some(frac))
+        Ui::Ready(r) => (Some(r), S::UpdateReadySub.get(lang).to_owned(), None),
+        Ui::Downloading { release, done, total, verifying } => {
+            if *verifying {
+                (Some(release), S::UpdateVerifying.get(lang).to_owned(), Some(1.0))
+            } else {
+                let frac = if *total > 0 { (*done as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.0 };
+                let pct = (frac * 100.0).round() as u32;
+                (Some(release), format!("{} · {pct}%", S::UpdateDownloading.get(lang)), Some(frac))
+            }
         }
         Ui::Installing => (None, S::UpdateInstalling.get(lang).to_owned(), Some(1.0)),
         _ => return Vec::new(),
@@ -712,10 +925,13 @@ pub(super) fn update_entries(s: &State) -> Vec<Entry> {
         out.push(Entry::Block(bar, bar_h));
     }
     if let Some(r) = release {
-        let can_install = matches!(s.update, Ui::Available(_)) && s.update_method.can_install() && r.asset.is_some();
+        let ready = matches!(s.update, Ui::Ready(_));
+        let android_install = cfg!(target_os = "android") && matches!(s.update, Ui::Available(_)) && s.update_method.can_install();
         out.push(Entry::Divider);
-        if can_install {
-            out.push(Entry::Row(menu_row("upd-install", &icons::DOWNLOAD, S::UpdateInstall.get(lang), false).on_press(|s: &mut State| {
+        if ready || android_install {
+            let lbl = if ready { S::UpdateRestart } else { S::UpdateInstall };
+            let ic = if ready { &icons::UPDATE_RING } else { &icons::DOWNLOAD };
+            out.push(Entry::Row(menu_row("upd-install", ic, lbl.get(lang), false).on_press(|s: &mut State| {
                 s.close_popover();
                 s.install_update();
             })));

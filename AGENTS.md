@@ -35,8 +35,39 @@ Write the way one person explains something to another, in plain words.
 - Errors and confirmations: what happened and what to do next, in one or two sentences. No
   "Oops", no exclamation marks.
 
+## Git commits
+
+Keep history readable and reviewable. Never dump an entire release into one commit like `glint 0.14.0`.
+
+- Split work into focused commits by topic or subsystem. Each commit should do one coherent thing
+  (for example: dependency update, Android packaging, audio/playback fix, UI layout change,
+  release notes).
+- Use short Conventional Commits headers in imperative English: `type(scope): summary` (under 72
+  characters, no trailing period).
+  - Common types: `feat`, `fix`, `ui`, `perf`, `refactor`, `chore`, `build`, `docs`.
+  - Examples: `feat(downloads): add dedicated downloads manager page`,
+    `fix(ui): keep backdrop blur active during modal transitions`,
+    `chore(deps): update RUNE to 42be125`.
+- When a commit needs context (why something broke or why a trade-off was chosen), add a short
+  plain-text body wrapped at 72 characters explaining the root cause and fix.
+- Keep commits clean: no unrelated edits, no stray scratch files, no commented-out code, and no
+  debug leftovers.
+- Update comments when touching code. Remove outdated, vague, or promotional comments; keep only
+  comments that explain non-obvious invariants, math, or platform constraints.
+
+## Release notes
+
 Release notes and every other Markdown file are in English. The interface is the one place with
-Russian text, in `i18n.rs`. Open the release notes with one line naming the main change. Then "New:"
-and "Fixed:", one bullet per change a user would notice: what was wrong or missing, and what it
-does now. Leave out internal refactors. Keep the "Which file to download" part as it is, with the
-version numbers updated.
+Russian text, in `i18n.rs`.
+
+- Open `packaging/release-notes.md` with one plain sentence naming the release and its main theme.
+- Group user-visible changes under clear sections: `New:`, `Changed:`, and `Fixed:` (omit any
+  section that has no items).
+- Write one concise bullet per change a user would notice: name the screen or control, say what was
+  missing or wrong, and say what it does now.
+- Do not compress a large release into vague summaries; list each meaningful feature, redesign, and
+  bug fix explicitly.
+- Leave out internal refactors unless they visibly change performance, stability, or platform
+  support.
+- Keep the `Which file to download:` section at the end with updated version numbers and file
+  names.

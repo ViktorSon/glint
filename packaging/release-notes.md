@@ -1,22 +1,48 @@
-Glint 0.13.3 replaces the interface icons with Kubai line icons, fixes the track menu staying open, and holds the launch screen until the glass blur is ready on a cold start.
+Glint 0.14.0 adds Android support, a dedicated Downloads Manager page, a unified dark-glass interface across desktop and mobile, and fixes crashes, blur glitches, and alignment issues across the app.
 
 New:
 
-- The interface icons are now the Kubai line set. The player's own glyphs stay as they were, except the lyrics button: it now shows a T with text lines instead of a speech bubble.
+- Android app build with adaptive launcher icons, MediaSession lock-screen and notification controls, Bluetooth and headset media buttons, in-app APK updater, and multi-level haptic feedback.
+- Dedicated Downloads Manager page with tabs for active Queue, Albums, Singles, Artists, and Tracks, plus search, sorting, genre and mood filters, and per-group play or delete actions.
+- Dynamic Island status capsule at the top of the window for toasts and active downloads, with a live progress bar and one-click jump to the Downloads Manager.
+- Live download progress rings on Liked, Album, and Playlist pages with one-click cancellation that keeps already finished tracks.
+- Automatic offline recovery: My Wave by Collection falls back to downloaded tracks without network, connection error screens link straight to Downloads, and pages reload automatically when the connection returns.
+- Automatic crash panic logging to `glint.log` on desktop for diagnosing unexpected exits.
+
+Changed:
+
+- Unified dark-glass styling across top navigation buttons, player controls, menus, popovers, sheets, and dialogs on both desktop and mobile.
+- Replaced the "Plus" badge next to the account avatar with a gradient ring around the avatar.
+- Aligned the desktop Home idle My Wave start screen with the mobile Play orb layout.
+- Redesigned the track, album, and artist Details sheet with a cleaner header (cover, title with explicit E badge, and artists) and moved release date, genre, and duration into the Details section below.
+- Tightened outer corner radii across the player dock, mini-player, menus, cards, sheets, and dialogs so inner covers and rows follow concentric corner geometry.
+- Simplified the Collection overview by removing My Wave and redundant Play/Shuffle buttons from the Liked header, switching category pills to clean text-only tabs, and filling the Favorite Artists strip with liked artists after the monthly top five.
+- Simplified the Artist "All tracks" page on desktop by removing the duplicated back button, title, and artist name already shown in the window header, leaving controls on the left and track count on the right.
+- Redesigned network error screens to replace the status dot with a compact inline icon next to the status label, paired with clear retry and Downloads actions.
+- Simplified empty-state vector illustrations to cleaner, minimal line shapes.
+- Matched the height of segmented tab switchers (such as "Created by you / You liked") to adjacent search fields and toolbar buttons.
+- Removed card padding and fixed list bleed margins so covers, dividers, track rows, headers, and action buttons align flush along both left and right page edges.
+- Updated RUNE to commit `42be125` with Windows DX12 GPU text retention fixes, faster text layout and virtual list anchoring, and reduced dependency overhead.
 
 Fixed:
 
-- The track menu closes on a click outside it again. Moving the pointer away hides the "Add to playlist" submenu as before, and clicking the menu's empty ground does not close the menu.
-- On a cold start, the launch screen now stays up until the glass blur is ready, for up to 10 seconds. Before, it could lift early and leave flat panels with a bright rim while the shaders were still compiling. Panels drawn before the glass is ready now use a softer fill and edge.
-- The Shaders switch in Settings -> General is removed. Turn animations off there instead: the effects then stop stepping, which is what costs frame time on weak machines.
-- Updated RUNE to commit `1bfe71fc`.
+- Fixed crashes when navigating between playlists, artists, and virtualized lists by updating RUNE's nested growth handling and restoring growth specs on all vertical virtual lists.
+- Fixed freezes on the Downloads page with large offline libraries by caching album/single/artist grouping and virtualizing the active download queue.
+- Fixed backdrop blur disappearing or popping in late while opening dialogs, settings, menus, and glass controls during motion.
+- Fixed a purple background flash when reopening the main window from the floating mini-player or tray by resetting GPU state cleanly and showing the launch screen while shaders warm up.
+- Fixed frame rate dropping to 30 fps during active animations by raising the unfocused and ambient frame cap to 90 fps.
+- Fixed "Add to playlist" truncating in track menus by accounting for trailing chevron icons when measuring menu width.
+- Fixed horizontal tab switchers overflowing off-screen on narrow mobile viewports by adding scrollable tab strips with edge fades.
+- Fixed the mobile Sleep Timer failing to scroll and removed nested container boxes inside mobile sheets and quality pickers.
+- Fixed the Dynamic Island download badge overlapping the title on the mobile Downloads page.
+- Fixed neighbor track controls on the mobile Home carousel losing their glass styling while scrolling.
+- Fixed downloaded track status icons keeping a heavy green border ring after completion.
 
 Which file to download:
 
-- Windows: `Glint-0.13.3-windows-x64-setup.exe` or `Glint-0.13.3-windows-arm64-setup.exe` for the installer (installs for the current user, no administrator rights needed), and the matching `-portable.zip` in each architecture (data stays next to the program while a `glint.portable` file sits next to `glint.exe`).
-- macOS 11 and newer: `Glint-0.13.3-macos.dmg`. Open the image and drag Glint to Applications. The app is not signed with an Apple certificate, so on first launch right-click Glint, choose Open and confirm. If there is no Open button, allow it in System Settings -> Privacy & Security.
-- Linux: pick the file for your architecture, `x86_64` or `aarch64`: `.AppImage` (run `chmod +x`, then the file), `.deb`, `.rpm` or `.tar.gz` with `install.sh`. You need a Vulkan driver and glibc 2.31 or newer.
+- **Android**: `Glint-0.14.0-android-arm64-v8a.apk` (64-bit ARM devices, Android 8.0 / API 26+).
+- **Windows**: `Glint-0.14.0-windows-x64-setup.exe` or `Glint-0.14.0-windows-arm64-setup.exe` for the installer (installs for the current user, no administrator rights needed), and the matching `-portable.zip` in each architecture.
+- **macOS 11+**: `Glint-0.14.0-macos.dmg`. Open the image and drag Glint to Applications. On first launch right-click Glint, choose Open and confirm.
+- **Linux**: pick `x86_64` or `aarch64`: `.AppImage`, `.deb`, `.rpm`, or `.tar.gz` (requires Vulkan and glibc 2.31+).
 
-The Windows installer and the AppImage update from inside the app: Settings -> About.
-
-Signing in uses your Yandex account's token. The app never gets your password. Glint is not affiliated with Yandex. How to build it from source is in the README.
+Signing in uses your Yandex account's token. The app never gets your password. Glint is not affiliated with Yandex.

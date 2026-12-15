@@ -66,7 +66,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "rune android build failed with exit code $LASTEXITCODE"
 }
 
-$apks = Get-ChildItem -Path ".	arget" -Recurse -Filter "*.apk" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+$apks = Get-ChildItem -Path (Join-Path $PSScriptRoot "..\target") -Recurse -Filter "*.apk" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
 if ($apks) {
     $latest = $apks[0]
     $mb = [Math]::Round($latest.Length / 1MB, 2)

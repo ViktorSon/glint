@@ -427,13 +427,13 @@ pub fn wave_banner_h(s: &State, key: &str, caption: &str, name: &str, station: S
     let hovered = !under() && s.wave_hover.as_deref() == Some(key);
     let owner = key.to_owned();
     let wave_name = name.to_owned();
-    let animate = on || loading || !s.settings.reduce_motion;
+    let animate = on || loading || hovered;
     let glyph = if loading {
         super::spin(icon(&icons::SPINNER, 14.0).color(th::rgb(0xffffff)))
     } else {
         icon(if on { &icons::PAUSE } else { &icons::PLAY }, 14.0).color(th::rgb(0xffffff))
     };
-    let banner_r = 22.0;
+    let banner_r = (h * 0.34).clamp(16.0, 22.0);
     el().key(key.to_owned())
         .role("button")
         .label(caption)
@@ -473,10 +473,17 @@ pub fn wave_banner_h(s: &State, key: &str, caption: &str, name: &str, station: S
                 .child(label(caption.to_owned(), TextStyle::new(11.5, 560.0).family(th::SANS).lh(14.0), th::rgba(0xffffff, 0.86)).truncate())
                 .child(
                     row()
+                        .max_w_full()
+                        .min_w(0.0)
                         .gap(6.0)
                         .items_center()
+                        .justify_center()
                         .child(glyph)
-                        .child(label(name.to_owned(), TextStyle::new(17.5, 760.0).family(th::SANS).tracking(-0.3).lh(21.0), th::rgb(0xffffff)).truncate()),
+                        .child(
+                            label(name.to_owned(), TextStyle::new(16.5, 740.0).family(th::SANS).tracking(-0.25).lh(20.0), th::rgb(0xffffff))
+                                .truncate()
+                                .min_w(0.0),
+                        ),
                 ),
         )
 }
@@ -549,16 +556,16 @@ pub fn artists_row_in_width(s: &State, artists: &[Artist], style: TextStyle, pic
 
 /// Anti-aliased SDF circular progress ring (sweeps clockwise from 12 o'clock with rounded caps).
 pub fn progress_ring(key: impl Into<String>, size: f32, frac: f32, active: bool) -> El {
-    use std::cell::RefCell;
     use std::collections::HashMap;
-    thread_local! {
-        static RING_CACHE: RefCell<HashMap<(u16, bool, bool), rune::Pixels>> = RefCell::new(HashMap::new());
-    }
+    use std::sync::Mutex;
+    type RingCache = Mutex<HashMap<(u16, bool, bool), rune::Pixels>>;
+    static RING_CACHE: OnceLock<RingCache> = OnceLock::new();
+    let cache = RING_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let light = th::light();
     let clamped = frac.clamp(0.0, 1.0);
     let bucket = (clamped * 100.0).round() as u16;
     let cache_key = (bucket, active, light);
-    let px = RING_CACHE.with_borrow(|c| c.get(&cache_key).cloned()).unwrap_or_else(|| {
+    let px = cache.lock().ok().and_then(|c| c.get(&cache_key).cloned()).unwrap_or_else(|| {
         let side: u32 = 128;
         let fside = side as f32;
         let half = fside * 0.5;
@@ -609,12 +616,12 @@ pub fn progress_ring(key: impl Into<String>, size: f32, frac: f32, active: bool)
         }
         let pixels = rune::Pixels::new();
         pixels.set(side, side, rgba);
-        RING_CACHE.with_borrow_mut(|c| {
+        if let Ok(mut c) = cache.lock() {
             if c.len() > 240 {
                 c.clear();
             }
             c.insert(cache_key, pixels.clone());
-        });
+        }
         pixels
     });
     el().key(key.into())

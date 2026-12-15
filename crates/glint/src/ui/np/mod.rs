@@ -51,10 +51,10 @@ fn classic_has_wave(s: &State, h: f32) -> bool {
 const MOBILE_ARCH_H: f32 = 56.0;
 
 /// Height of the classic controls block below the cover, from the actual elements:
-/// top margin, title/artist lines, seek bar, times, transport, utility row, wave card.
+/// top margin, title/artist lines, seek bar, times, transport, mobile pills/wave or desktop utility/wave.
 fn classic_controls_h(s: &State, h: f32) -> f32 {
     if kit::is_mobile() {
-        return 22.0 + 50.0 + 18.0 + 22.0 + 3.0 + 20.0 + 18.0 + 58.0;
+        return 18.0 + 48.0 + 14.0 + 22.0 + 2.0 + 16.0 + 24.0 + 52.0 + 20.0 + 42.0 + 14.0 + 54.0;
     }
     let tight = h < 660.0;
     let mut v = if tight { 10.0 } else { 14.0 }
@@ -74,7 +74,7 @@ fn classic_controls_h(s: &State, h: f32) -> f32 {
 /// so leaving the pill out made the bottom margin bigger than the top by its height.
 fn classic_rest(s: &State, h: f32) -> f32 {
     if kit::is_mobile() {
-        return classic_controls_h(s, h) + 44.0 + MOBILE_ARCH_H + 54.0;
+        return classic_controls_h(s, h) + 44.0 + MOBILE_ARCH_H + 34.0;
     }
     let pill = if s.playing_from.is_some() { if h < 660.0 { 40.0 } else { 42.0 } } else { 0.0 };
     classic_controls_h(s, h) + pill
@@ -125,8 +125,8 @@ pub fn cover_side(s: &State, w: f32, h: f32) -> f32 {
     let avail_h = (h - safe_v).max(320.0);
     if !s.settings.stage.card {
         let rest = classic_rest(s, avail_h);
-        let max_w = if kit::is_mobile() { (w - 52.0).clamp(220.0, 336.0) } else { (w - 2.0 * pad).max(220.0) };
-        let top_res = if kit::is_mobile() { 24.0 } else { TITLE_H + 36.0 };
+        let max_w = if kit::is_mobile() { (w - 56.0).clamp(210.0, 316.0) } else { (w - 2.0 * pad).max(220.0) };
+        let top_res = if kit::is_mobile() { 16.0 } else { TITLE_H + 36.0 };
         return (avail_h - top_res - rest).clamp(CLASSIC_COVER_MIN, classic_cover_max(shape)).min(max_w).round();
     }
     let lower = if avail_h < 660.0 { CARD_LOWER_TIGHT } else { CARD_LOWER };
@@ -318,8 +318,9 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
     } else {
         root = root.child(el().key("np-stage").absolute(0.0, 0.0).w_full().h_full().transition(Transition::none()).fill(th::bg().alpha(curtain)));
     }
-    // Keep a live backdrop snapshot for dark frosted glass controls (source badge, close button, card).
-    if fx::glass_enabled() && curtain > 0.01 {
+    // Keep a live backdrop snapshot only when frosted glass controls sit over the stage
+    // (desktop source badge / close button, or optional floating Card style).
+    if fx::glass_enabled() && curtain > 0.01 && (!mobile || card_style) {
         root = root.child(kit::snapshot().key("np-card-snap"));
     }
     if !show_controls {
@@ -467,45 +468,18 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
         };
         let seek_bar = row()
             .w(ctl)
-            .mt(if mobile { 18.0 } else if tight_h { 6.0 } else { 8.0 })
+            .mt(if mobile { 14.0 } else if tight_h { 6.0 } else { 8.0 })
             .instant_changes()
             .child(dock::seek_bars_tinted(s, "seek", seed, ctl, 22.0, false, 1.0, None));
         let times = if mobile {
             let time_style = TextStyle::new(11.5, 520.0).family(th::SANS).tracking(0.15).lh(15.0).features("'tnum' 1");
-            let q_open = s.popover_open && matches!(&s.popover, Some(Popover::Quality { anchor }) if anchor == "np-quality");
-            let q_text = s
-                .player
-                .current_audio
-                .map(|q| q.format_compact(lang))
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| np_icons::quality_label(s.settings.quality).get(lang).to_owned());
-            let q_is_flac = s.player.current_audio.is_some_and(|q| q.codec == crate::net::AudioCodec::Flac);
-            let q_pill = row()
-                .key("np-quality")
-                .role("button")
-                .label(q_text.as_str())
-                .h(20.0)
-                .px(8.0)
-                .gap(4.0)
-                .radius(10.0)
-                .center()
-                .cursor(Cursor::Pointer)
-                .fill(if q_open { th::veil(0.16) } else { th::veil(if light { 0.07 } else { 0.09 }) })
-                .hov(th::glass_hover())
-                .glow_press(10.0)
-                .on_press(|s: &mut State| s.open_popover(Popover::Quality { anchor: "np-quality".into() }))
-                .child(label(
-                    q_text,
-                    TextStyle::new(10.5, 680.0).family(th::SANS).tracking(0.35).lh(13.0),
-                    if q_is_flac { th::text() } else { th::text2() },
-                ));
             row()
                 .w(ctl)
-                .h(20.0)
+                .h(16.0)
                 .mt(2.0)
                 .items_center()
                 .child(label("0:00", time_style, th::text3()).live_text(&s.lives.clock).w(56.0))
-                .child(row().grow(1.0).h_full().center().child(q_pill))
+                .child(row().grow(1.0).h_full())
                 .child(label("-0:00", time_style, th::text3()).live_text(&s.lives.remaining).w(56.0).align(Align::End))
         } else {
             row()
@@ -516,8 +490,8 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
                 .child(row().grow(1.0).h_full())
                 .child(label("-0:00", th::MONO, th::text3()).live_text(&s.lives.remaining).w(52.0).align(Align::End))
         };
-        let play_btn = if mobile { 58.0 } else if tight_h { 48.0 } else { 52.0 };
-        let play_glyph = if mobile { 23.0 } else if tight_h { 30.0 } else { 32.0 };
+        let play_btn = if mobile { 52.0 } else if tight_h { 48.0 } else { 52.0 };
+        let play_glyph = if mobile { 27.0 } else if tight_h { 30.0 } else { 32.0 };
         let skip_btn = if mobile { 44.0 } else { 40.0 };
         let skip_glyph = if mobile { 25.0 } else { 23.0 };
         let center_play = if mobile {
@@ -528,7 +502,7 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
         let transport = row()
             .w(ctl)
             .h(play_btn)
-            .mt(if mobile { 18.0 } else if tight_h { 6.0 } else { 8.0 })
+            .mt(if mobile { 24.0 } else if tight_h { 6.0 } else { 8.0 })
             .items_center()
             .justify_between()
             .child(kit::quiet_toggle("np-shuffle", &np_icons::SHUFFLE, small_glyph, small_btn, s.player.shuffle, S::Shuffle.get(lang)).on_press(|s: &mut State| s.toggle_shuffle()))
@@ -544,13 +518,106 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
         let mut controls = col()
             .key("np-controls")
             .w(ctl)
-            .mt(if mobile { 22.0 } else if tight_h { 10.0 } else { 14.0 })
+            .mt(if mobile { 18.0 } else if tight_h { 10.0 } else { 14.0 })
             .items_center()
             .child(info)
             .child(seek_bar)
             .child(times)
             .child(transport);
-        if !mobile {
+        if mobile {
+            let pill_h = 42.0;
+            let pill_r = pill_h * 0.5;
+            let pill_w = ((ctl - 32.0) / 3.0).clamp(76.0, 96.0).round();
+            let pill_bg = if light { th::rgba(0xffffff, 0.54) } else { th::rgba(0x14151a, 0.56) };
+            let pill_border = if light { th::rgba(0x000000, 0.08) } else { th::rgba(0xffffff, 0.09) };
+            let pill_tint = super::blobs::cover_tint(s.palette.wave, light, if light { 0.10 } else { 0.18 });
+            let make_pill = |key: &'static str, lbl: &str, active: bool, glyph: El| {
+                let mut p_el = row()
+                    .key(key)
+                    .role("button")
+                    .label(lbl)
+                    .help(lbl)
+                    .checked(active)
+                    .w(pill_w)
+                    .h(pill_h)
+                    .radius(pill_r)
+                    .clip_rounded(pill_r)
+                    .center()
+                    .cursor(Cursor::Pointer)
+                    .fill(pill_bg)
+                    .border(1.0, pill_border)
+                    .hov(th::veil(0.08))
+                    .glow_press(pill_r);
+                if let Some(tint) = pill_tint {
+                    p_el = p_el.child(el().absolute(0.0, 0.0).w_full().h_full().fill(tint).transition(Transition::none()));
+                }
+                p_el.child(glyph)
+            };
+            let q_open = s.popover_open && matches!(&s.popover, Some(Popover::Quality { anchor }) if anchor == "np-m-quality");
+            let q_pill = make_pill(
+                "np-m-quality",
+                np_icons::quality_label(s.settings.quality).get(lang),
+                q_open,
+                icon(np_icons::quality_icon(s.settings.quality), 22.0).color(th::text().alpha(0.90)),
+            )
+            .on_press(|s: &mut State| s.open_popover(Popover::Quality { anchor: "np-m-quality".into() }));
+
+            let sleep_on = s.sleep_end_of_track || s.sleep_remaining_mins().is_some();
+            let sleep_col = if sleep_on { s.pal().accent } else { th::text().alpha(0.90) };
+            let sleep_pill = make_pill(
+                "np-m-timer",
+                S::SleepTimer.get(lang),
+                sleep_on,
+                icon(&icons::MOON, 19.0).color(sleep_col),
+            )
+            .on_press(|s: &mut State| s.open_popover(Popover::SleepTimer { anchor: "np-m-timer".into() }));
+
+            let dl_state = s.downloads.get(&t.id).copied();
+            let dl_done = matches!(dl_state, Some(crate::app::DownloadState::Done));
+            let dl_busy = matches!(dl_state, Some(crate::app::DownloadState::Downloading));
+            let dl_glyph = if dl_done {
+                icon(&icons::CHECK, 19.5).color(th::rgb(0x3dd27f))
+            } else if dl_busy {
+                kit::spin(icon(&icons::SPINNER, 18.0).color(th::text().alpha(0.90)))
+            } else {
+                icon(&icons::DOWNLOAD, 19.5).color(th::text().alpha(0.90))
+            };
+            let dl_track = t.clone();
+            let dl_pill = make_pill(
+                "np-m-dl",
+                if dl_done { S::DeleteDownload.get(lang) } else { S::Download.get(lang) },
+                dl_done,
+                dl_glyph,
+            )
+            .on_press(move |s: &mut State| {
+                if dl_done {
+                    s.ask_delete_download(dl_track.clone());
+                } else if !dl_busy {
+                    s.ask_download(vec![dl_track.clone()]);
+                }
+            });
+
+            let action_pills = row()
+                .key("np-mobile-pills")
+                .w(ctl)
+                .h(pill_h)
+                .mt(20.0)
+                .items_center()
+                .justify_between()
+                .child(q_pill)
+                .child(sleep_pill)
+                .child(dl_pill);
+            let wave_banner = kit::wave_banner_h(
+                s,
+                "np-mobile-wave",
+                S::WaveByTrack.get(lang),
+                &full_title,
+                Station::Track(t.id.clone()),
+                s.palette.wave,
+                54.0,
+            );
+            controls = controls.child(action_pills).child(wave_banner.w(ctl).mt(14.0));
+        } else {
             let lyrics_btn = if s.lyrics_missing() {
                 kit::quiet_off("np-lyrics-btn", &np_icons::LYRICS, small_glyph, small_btn, S::NoLyricsShort.get(lang))
             } else {
@@ -731,7 +798,7 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
                         .child(cover_slot)
                 })
                 .child(controls)
-                .child(el().grow(1.25).min_h(18.0))
+                .child(el().grow(0.65).min_h(12.0))
         } else {
             let mut column = col()
                 .key("np-left")

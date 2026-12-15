@@ -567,8 +567,8 @@ fn track_row_at(s: &State, t: &Track, src: ListSrc, qi: Option<usize>, num: Opti
     let mobile = super::is_mobile();
     let rh = row_h();
     let btn_sz = if mobile { 34.0 } else { ROW_BTN };
-    let row_pl = if mobile { 0.0 } else { ROW_PAD };
-    let row_pr = if mobile { 0.0 } else { ROW_PR };
+    let row_pl = if mobile { 8.0 } else { ROW_PAD };
+    let row_pr = if mobile { 4.0 } else { ROW_PR };
     let row_gap = if mobile { 10.0 } else { ROW_GAP };
     let dl_mobile = if mobile {
         match s.downloads.get(&t.id).copied() {

@@ -393,7 +393,7 @@ fn compact_track_row(s: &State, t: &Track, src: ListSrc, key_prefix: &str, idx: 
         .label(t.full_title())
         .w_full()
         .h(COMPACT_ROW_H)
-        .px(if mobile { 0.0 } else { 8.0 })
+        .px(8.0)
         .gap(10.0)
         .radius(crate::ui::ds::row_r())
         .continuous_corners()

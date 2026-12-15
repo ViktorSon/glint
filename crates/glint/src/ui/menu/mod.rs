@@ -143,7 +143,6 @@ pub(super) fn bottom_sheet(
 ) -> El {
     let e = t.clamp(0.0, 1.0);
     let ease = 1.0 - (1.0 - e).powi(3);
-    let skin = (e * 5.0).clamp(0.0, 1.0);
     let light = th::light();
     let has_header = header.is_some();
     let header_est = if has_header { 74.0 } else { 0.0 };
@@ -229,7 +228,7 @@ pub(super) fn bottom_sheet(
     let sheet_r = crate::ui::ds::sheet_r();
     let base_sheet = col()
         .key(format!("{name}-bs-card"))
-        .shadow(0.0, 30.0, th::rgba(0x000000, if light { 0.16 } else { 0.54 } * skin))
+        .shadow(0.0, 30.0, th::rgba(0x000000, if light { 0.16 } else { 0.54 } * ease))
         .offset(0.0, (1.0 - ease) * (est_h + 36.0) + drag_y)
         .transition(Transition::none())
         .child(handle);
@@ -254,13 +253,13 @@ pub(super) fn bottom_sheet(
     };
 
     let mut layer = el().key(format!("{name}-layer")).absolute(0.0, 0.0).w_full().h_full().transition(Transition::none()).instant_changes();
-    if open || skin > 0.01 {
+    if open || ease > 0.01 {
         let mut scrim = el()
             .key(format!("{name}-scrim"))
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
-            .fill(th::scrim(skin))
+            .fill(th::scrim(ease))
             .transition(Transition::none());
         if open {
             scrim = scrim.on_press(move |s: &mut State| close(s)).on_secondary_press(move |s: &mut State, _, _| close(s));
@@ -281,7 +280,7 @@ pub(super) fn bottom_sheet(
     }
 }
 
-/// Centered frosted-glass continuous squircle modal for action menus & quick pickers on mobile/tablet.
+/// Centered opaque matte continuous squircle modal for action menus & quick pickers on mobile/tablet.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn center_modal(
     name: &'static str,
@@ -296,7 +295,6 @@ pub(super) fn center_modal(
     let light = th::light();
     let e = t.clamp(0.0, 1.0);
     let ease = 1.0 - (1.0 - e).powi(3);
-    let skin = (t * 6.0).clamp(0.0, 1.0);
     let header_est = if header.is_some() { 68.0 } else { 0.0 };
     let list_h = height(&entries);
     let max_scroll_h = (win_h * 0.72 - header_est - 24.0).max(160.0);
@@ -317,37 +315,26 @@ pub(super) fn center_modal(
         items
     };
 
-    let glass = crate::ui::ds::sheet_surface(
-        el().key(format!("{name}-cm-glass"))
-            .absolute(0.0, 0.0)
+    let mut card = crate::ui::ds::sheet_surface(
+        col()
+            .key(format!("{name}-cm-card"))
             .w_full()
-            .h_full(),
+            .max_w(364.0)
+            .pt(if header.is_some() { 14.0 } else { 2.0 })
+            .pb(2.0)
+            .offset(0.0, (1.0 - ease) * 14.0),
         crate::ui::ds::modal_r(),
-        skin,
+        1.0,
     )
-    .shadow(0.0, 28.0, th::rgba(0x000000, if light { 0.16 } else { 0.56 } * skin))
+    .shadow(0.0, 28.0, th::rgba(0x000000, if light { 0.16 } else { 0.56 } * ease))
     .transition(Transition::none());
-    let mut content = col()
-        .key(format!("{name}-cm-content"))
-        .w_full()
-        .pt(if header.is_some() { 14.0 } else { 2.0 })
-        .pb(2.0)
-        .transition(Transition::none());
     if let Some(hd) = header {
-        content = content.child(col().w_full().px(14.0).child(hd));
+        card = card.child(col().w_full().px(14.0).child(hd));
     }
-    content = content.child(body);
+    card = card.child(body);
     if ease < 0.999 {
-        content = content.opacity(ease);
+        card = card.scale(0.96 + 0.04 * ease).opacity(ease);
     }
-    let mut card = el()
-        .key(format!("{name}-cm-card"))
-        .w_full()
-        .max_w(364.0)
-        .offset(0.0, (1.0 - ease) * 14.0)
-        .transition(Transition::none())
-        .child(glass)
-        .child(content);
     card = if modal_card {
         card.modal(true, move |s: &mut State| close(s))
     } else if open {
@@ -357,7 +344,7 @@ pub(super) fn center_modal(
     };
 
     let mut layer = el().key(format!("{name}-layer")).absolute(0.0, 0.0).w_full().h_full().transition(Transition::none()).instant_changes();
-    if open || skin > 0.01 {
+    if open || ease > 0.01 {
         let mut scrim = el()
             .key(format!("{name}-scrim"))
             .absolute(0.0, 0.0)
@@ -365,7 +352,7 @@ pub(super) fn center_modal(
             .h_full()
             .px(20.0)
             .center()
-            .fill(th::scrim(skin))
+            .fill(th::scrim(ease))
             .transition(Transition::none())
             .child(card);
         if open {
@@ -388,15 +375,15 @@ pub(super) fn flow_menu(name: &'static str, t: f32, open: bool, modal_card: bool
     let (x, y) = (lerp(fx, tx), lerp(fy, ty));
     let (w, h) = (lerp(fw, tw).max(0.0), lerp(fh, th_).max(0.0));
     let radius = lerp(flow.from_radius, RADIUS).min(w.min(h) * 0.5);
-    let skin = (t * 6.0).clamp(0.0, 1.0);
+    let skin = (t * 2.4).clamp(0.0, 1.0);
+    let skin = skin * skin * (3.0 - 2.0 * skin);
 
     let mut items = col().key(format!("{name}-items")).absolute(tx - x, ty - y).w(tw).h(th_).padding(PAD).transition(Transition::none());
     let count = entries.len();
-    // Spread stagger across at most 0.34 of the spring so even long menus (15+ items) reach full
-    // opacity cleanly instead of leaving the last item dimmed at `t == 1.0`.
-    let step = (0.34 / count.saturating_sub(1).max(1) as f32).min(0.032);
+    // Spread stagger tightly so items appear and vanish in sync with the frosted glass card.
+    let step = (0.24 / count.saturating_sub(1).max(1) as f32).min(0.024);
     for (i, entry) in entries.into_iter().enumerate() {
-        let a = ((t - 0.12 - step * i as f32) / 0.36).clamp(0.0, 1.0);
+        let a = ((t - 0.04 - step * i as f32) / 0.28).clamp(0.0, 1.0);
         let a = a * a * (3.0 - 2.0 * a);
         let el = match entry {
             Entry::Row(r) => r,

@@ -195,7 +195,7 @@ pub fn start() {
     let app = app.compositor(fx::Gfx::new());
     let app = app
         .srgb_blend(true)
-        .prewarm_effects(rune::PrewarmEffects::BACKDROP_BLUR | rune::PrewarmEffects::ISOLATION)
+        .prewarm_effects(rune::PrewarmEffects::ISOLATION)
         .wheel_line(app::WHEEL_STEP)
         // A hidden window holds no GPU memory: the tray and the mini player don't pay for it.
         .release_gpu_when_closed()

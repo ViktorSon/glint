@@ -4,8 +4,7 @@ mod general;
 mod playback;
 mod storage;
 
-use std::cell::RefCell;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use rune::{Align, Color, Cursor, El, Transition, Tx, col, el, row, text_input};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, SegmentedControl, Switch};
@@ -110,7 +109,9 @@ pub fn modal(s: &State, w: f32, h: f32) -> El {
     let ch = if mobile { h } else if tablet { (h - 48.0).clamp(320.0, 660.0) } else { (h - 80.0).clamp(320.0, 624.0) };
     let narrow = !mobile && cw < 680.0;
 
-    FOUND.with_borrow_mut(|f| *f = s.settings_found.as_ref().map(|(key, _)| (key.clone(), s.pal().accent)));
+    if let Ok(mut f) = FOUND.lock() {
+        *f = s.settings_found.as_ref().map(|(key, _)| (key.clone(), s.pal().accent));
+    }
 
     let active_pill_bg = if light { th::rgb(0xffffff) } else { th::block_raised() };
     let mut nav = col()
@@ -330,37 +331,26 @@ pub fn modal(s: &State, w: f32, h: f32) -> El {
             .child(head)
             .child(el().w_full().h(1.0).fill(th::block_sep()))
             .child(scroll);
-        let content_a = e;
-        let glass_a = (t * 6.0).clamp(0.0, 1.0);
-        let glass = ds::sheet_surface(
-            el().key("set-glass")
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full(),
+        ds::sheet_surface(
+            row()
+                .key("set-card")
+                .role("dialog")
+                .label(S::Settings.get(lang))
+                .w(cw)
+                .h(ch)
+                .offset(0.0, (1.0 - e) * 14.0),
             MODAL_R,
-            glass_a,
+            1.0,
         )
         .shadow(20.0, 56.0, shell_shadow)
         .transition(Transition::none())
-        .instant_changes();
-        let nav = if content_a < 0.999 { nav.instant_changes().opacity(content_a) } else { nav.instant_changes() };
-        let pane = if content_a < 0.999 { pane.instant_changes().opacity(content_a) } else { pane.instant_changes() };
-        row()
-            .key("set-card")
-            .role("dialog")
-            .label(S::Settings.get(lang))
-            .w(cw)
-            .h(ch)
-            .offset(0.0, (1.0 - e) * 14.0)
-            .transition(Transition::none())
-            .animated_changes()
-            .on_press(|_s: &mut State| {})
-            .child(glass)
-            .child(nav)
-            .child(el().w(1.0).h_full().fill(th::fade(th::block_sep(), content_a)))
-            .child(pane)
+        .animated_changes()
+        .on_press(|_s: &mut State| {})
+        .child(nav.instant_changes())
+        .child(el().w(1.0).h_full().fill(th::block_sep()))
+        .child(pane.instant_changes())
     };
-    if mobile && e < 0.999 {
+    if e < 0.999 {
         card = card.opacity(e);
     }
     if s.settings_open {
@@ -399,9 +389,7 @@ fn ghost_action(key: &str, text: &str, f: fn(&mut State)) -> El {
         .child(label(text.to_owned(), th::SMALL, th::text2()))
 }
 
-thread_local! {
-    static FOUND: RefCell<Option<(String, Color)>> = const { RefCell::new(None) };
-}
+static FOUND: Mutex<Option<(String, Color)>> = Mutex::new(None);
 
 /// The key of a setting's row, made from its name.
 pub(crate) fn item_key(name: &str) -> String {
@@ -410,7 +398,7 @@ pub(crate) fn item_key(name: &str) -> String {
 
 /// A soft highlight under the row opened from Settings search.
 pub(super) fn found_mark(key: &str) -> Option<El> {
-    let accent = FOUND.with_borrow(|f| f.as_ref().filter(|(k, _)| k == key).map(|(_, c)| *c))?;
+    let accent = FOUND.lock().ok().and_then(|f| f.as_ref().filter(|(k, _)| k == key).map(|(_, c)| *c))?;
     Some(
         el().key(format!("{key}-found"))
             .absolute(0.0, 0.0)

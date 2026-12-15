@@ -242,23 +242,21 @@ pub fn block_surface(el: rune::El, radius: f32) -> rune::El {
         .fill(th::block_fill())
 }
 
-/// Applies Glint's frosted glass surface recipe for sheets, dialogs, and modals
-/// (backdrop blur + continuous squircle corners + translucent dark glass + hairline rim).
+/// Applies Glint's dense matte surface recipe for sheets, dialogs, and modals
+/// (continuous squircle corners + opaque matte fill + subtle hairline rim, zero GPU blur cost).
 #[inline]
 pub fn sheet_surface(el: rune::El, radius: f32, alpha: f32) -> rune::El {
     el.radius(radius)
         .continuous_corners()
-        .backdrop_blur(th::sheet_blur())
         .fill(th::sheet_fill(alpha))
         .border(1.0, th::sheet_border(alpha))
 }
 
-/// Applies Glint's frosted glass recipe with per-corner radii (e.g. bottom sheets pinned to bottom).
+/// Applies Glint's dense matte surface recipe with per-corner radii (e.g. bottom sheets pinned to bottom).
 #[inline]
 pub fn sheet_surface_corners(el: rune::El, corners: [f32; 4], alpha: f32) -> rune::El {
     el.corners(corners)
         .continuous_corners()
-        .backdrop_blur(th::sheet_blur())
         .fill(th::sheet_fill(alpha))
         .border(1.0, th::sheet_border(alpha))
 }

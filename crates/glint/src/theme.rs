@@ -124,23 +124,15 @@ pub fn glass_hover() -> Color {
 pub fn glass_press() -> Color {
     if light() { rgba(0x000000, 0.125) } else { rgba(0xffffff, 0.16) }
 }
-/// Frosted dark-glass tint for sheets, dialogs, and modals over `sheet_blur()`.
+/// Dense matte surface fill for sheets, dialogs, and modals.
 pub fn sheet_fill(alpha: f32) -> Color {
     let a = alpha.clamp(0.0, 1.0);
-    if light() { rgba(0xf7f7fa, 0.80 * a) } else { rgba(0x111216, 0.72 * a) }
+    if light() { rgba(0xf7f7fa, 0.98 * a) } else { rgba(0x16171d, 0.98 * a) }
 }
-/// Hairline rim for frosted sheets and modals.
+/// Hairline rim for sheets and modals.
 pub fn sheet_border(alpha: f32) -> Color {
     let a = alpha.clamp(0.0, 1.0);
-    if light() { rgba(0x000000, 0.085 * a) } else { rgba(0xffffff, 0.145 * a) }
-}
-/// Backdrop blur chain for sheets, modals, and details panels.
-pub fn sheet_blur() -> rune::BackdropBlur {
-    if light() {
-        rune::BackdropBlur::new(34.0).saturate(1.40).contrast(1.02)
-    } else {
-        rune::BackdropBlur::new(40.0).saturate(1.75).contrast(1.04)
-    }
+    if light() { rgba(0x000000, 0.08 * a) } else { rgba(0xffffff, 0.10 * a) }
 }
 /// Frosted glass tint for popovers, context menus, and the volume capsule.
 pub fn menu_fill(alpha: f32) -> Color {

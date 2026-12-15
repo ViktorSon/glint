@@ -6,7 +6,6 @@
 
 use std::f32::consts::FRAC_PI_2;
 
-use crate::fx::Slot as _;
 use rune::{Cursor, Cx, El, Shape, Transition, canvas, el, icon, row};
 
 use super::icons;
@@ -23,7 +22,6 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 /// order and not only by place in the tree. A page that is leaving (another tab was opened) keeps
 /// fading for a moment, and RUNE moves a leaving element to the end of the tree. Without an order
 /// the old page painted over the player bar until it had faded.
-const PAINT_FIELD: i16 = -2;
 const PAINT_PAGE: i16 = -1;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -98,9 +96,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(if desktop_chrome { th::chrome_bg() } else { th::bg() })
         .hover_motion_within(rune::Spring::new(0.16, 0.0), rune::Spring::new(0.24, 0.0))
         .child(el().key("fx-pulse").absolute(0.0, 0.0).size(0.0, 0.0).live_offset(&s.fx_pulse).transition(Transition::none()));
-    if !logged_in {
-        app = app.child(el().key("field").absolute(0.0, 0.0).w_full().h_full().fx(fx::FIELD).paint_order(PAINT_FIELD));
-    }
     if logged_in {
         if !np_full {
             // Stationary clipped page viewport (`page-stage`) + RUNE-native GPU compositor
@@ -214,7 +209,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             kit::set_under(on_surface);
         }
     } else {
-        app = app.child(kit::snapshot()).child(login::page(s));
+        app = app.child(login::page(s));
     }
     kit::set_under(false);
     if desktop_chrome && !np_open {

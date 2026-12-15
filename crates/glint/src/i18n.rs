@@ -349,11 +349,7 @@ strings! {
     QueueCleared => "Queue cleared", "Очередь очищена";
     // login
     Welcome => "Sign in to Glint", "Вход в Glint";
-    LoginLead => "Unofficial Yandex Music client", "Неофициальный клиент Яндекс Музыки";
-    LoginStep1 => "Open Yandex and sign in to your account", "Откройте Яндекс и войдите в свой аккаунт";
-    LoginStep2 => "Copy the full address from the browser bar", "Скопируйте адрес открывшейся страницы из строки браузера";
-    LoginStep2Note => "After sign-in, the address bar will contain #access_token=...", "После входа в адресной строке появится #access_token=...";
-    LoginStep3 => "Paste the address below and sign in", "Вставьте скопированную ссылку сюда";
+    LoginHint => "Sign in on Yandex and paste the page URL below", "Войдите в Яндексе и вставьте адрес страницы ниже";
     TokenReady => "Token detected", "Токен распознан";
     OpenYandex => "Open Yandex", "Открыть Яндекс";
     CopyLoginLink => "Copy link", "Скопировать ссылку";

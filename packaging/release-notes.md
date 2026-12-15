@@ -55,7 +55,7 @@ Fixed:
 
 Which file to download:
 
-- **Android**: `Glint-0.14.0-android-arm64-v8a.apk` (64-bit ARM devices, Android 8.0 / API 26+).
+- **Android**: `Glint-0.14.0-android-arm64-v8a.apk` for 64-bit ARM devices or `Glint-0.14.0-android-armeabi-v7a.apk` for 32-bit ARM devices (Android 8.0 / API 26+).
 - **Windows**: `Glint-0.14.0-windows-x64-setup.exe` or `Glint-0.14.0-windows-arm64-setup.exe` for the installer (installs for the current user, no administrator rights needed), and the matching `-portable.zip` in each architecture.
 - **macOS 11+**: `Glint-0.14.0-macos.dmg`. Open the image and drag Glint to Applications. On first launch right-click Glint, choose Open and confirm.
 - **Linux**: pick `x86_64` or `aarch64`: `.AppImage`, `.deb`, `.rpm`, or `.tar.gz` (requires Vulkan and glibc 2.31+).

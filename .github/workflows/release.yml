@@ -126,7 +126,9 @@ jobs:
 
   macos:
     needs: macos-build
-    runs-on: macos-latest
+    # Packaging only: lipo, codesign and hdiutil do not care about the host architecture.
+    # The Intel pool picks the job up while the arm64 pool is overloaded.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

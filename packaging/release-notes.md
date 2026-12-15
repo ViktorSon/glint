@@ -25,12 +25,12 @@ Changed:
 - Removed card padding and fixed list bleed margins so covers, dividers, track rows, headers, and action buttons align flush along both left and right page edges.
 - Replaced the full-width top window bar on desktop with an adaptive top-left chrome tab sized to the back/forward buttons and page title, with smooth concave corners and a matching dark bottom-left curve along the sidebar.
 - Removed duplicated desktop headings on Downloads, Collection Downloads, and Favorite Artists so the page content aligns straight below the window header.
-- Redesigned the sign-in screen from scratch with an animated dithered aurora gradient backdrop, floating glass card, browser URL preview, live token detection, and plain three-step instructions.
-- Redesigned the mobile Now Playing screen with higher control placement, wider spacing between the seek bar and transport buttons, a 52px Play/Pause circle with a larger icon, three cover-tinted translucent quick-action pills (Quality, Sleep Timer, Download) without blur, a centered "My Wave by track" banner, a bottom arch for Queue (with track count) and Lyrics, a top-right Share button, and Like and More beside the title.
+- Redesigned the sign-in screen into a compact, minimal dark matte layout with the Glint emblem, a single instruction line, a Yandex OAuth launcher, live token detection, and local-storage note.
+- Redesigned the mobile Now Playing screen with higher control placement, balanced spacing above and below the transport buttons, a 52px Play/Pause circle with a larger icon, three translucent quick-action pills (Quality, Sleep Timer, Download) matching the More button surface without blur, a centered "My Wave by track" banner, a matching bottom arch for Queue (with track count) and Lyrics, a top-right Share button, and Like and More beside the title.
 - Redesigned confirmation dialogs, action modals, details panels, bottom sheets, and Settings to use dense matte continuous-corner surfaces instead of backdrop blur, with synchronized open and close animations.
 - Reduced GPU and CPU overhead on desktop and mobile by sharing blur pyramids between glass and edge veils, skipping redundant backdrop snapshots on mobile Now Playing and desktop Home, lowering dynamic blur refresh to 15 Hz, and stopping idle shaders from redrawing static pages while music plays.
 - Allowed desktop Home My Wave wheel titles to wrap up to two lines instead of cutting off on a single line.
-- Updated RUNE to commit `e816bf7` with Android build and thread fixes, nested growth and virtual-list layout fixes, rounded-clip border fixes, and faster text layout.
+- Updated RUNE to commit `ff1cd22` with Android build and thread fixes, nested growth and virtual-list layout fixes, rounded-clip border fixes, leaner Apple Metal packaging, and faster text layout.
 
 Fixed:
 
@@ -41,6 +41,8 @@ Fixed:
 - Fixed crashes when navigating between playlists, artists, and virtualized lists by updating RUNE's nested growth handling and restoring growth specs on all vertical virtual lists.
 - Fixed freezes on the Downloads page with large offline libraries by caching album/single/artist grouping and virtualizing the active download queue.
 - Fixed an empty blurred box flashing before modal content appeared or after it faded out by removing modal backdrop blur and tying surface and content opacity to the same animation.
+- Fixed frosted glass controls on mobile Home flickering or losing blur while opening and closing Now Playing.
+- Fixed missing left padding on highlighted active track covers in mobile lists.
 - Fixed the Downloaded Tracks section missing at the bottom of the mobile Collection overview when no tracks are downloaded yet.
 - Fixed a purple background flash when reopening the main window from the floating mini-player or tray by resetting GPU state cleanly and showing the launch screen while shaders warm up.
 - Fixed frame rate dropping to 30 fps during active animations by raising the unfocused and ambient frame cap to 90 fps.

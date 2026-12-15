@@ -1,21 +1,23 @@
 //! Haptic feedback bridge: queues native `rune::Haptic` requests (macOS Force Touch trackpad)
 //! and triggers the Android Activity vibrator when running on Android.
 
-use std::cell::Cell;
+use std::sync::Mutex;
 
 use rune::{Haptic, ImpactStrength, Tx};
 
-thread_local! {
-    static PENDING: Cell<Option<Haptic>> = const { Cell::new(None) };
-}
+static PENDING: Mutex<Option<Haptic>> = Mutex::new(None);
 
 fn queue(h: Haptic) {
-    PENDING.with(|p| p.set(Some(h)));
+    if let Ok(mut p) = PENDING.lock() {
+        *p = Some(h);
+    }
 }
 
 /// Flushes any haptic requested during the frame to RUNE's native haptic pipeline (`Tx::haptic`).
 pub fn drain_to(tx: &mut Tx) {
-    if let Some(h) = PENDING.with(Cell::take) {
+    if let Ok(mut p) = PENDING.lock()
+        && let Some(h) = p.take()
+    {
         tx.haptic(h);
     }
 }

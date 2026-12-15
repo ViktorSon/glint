@@ -1,8 +1,8 @@
 //! Synced and plain lyrics panel, word-by-word fill spans, and line emphasis stepping.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
+use std::sync::Mutex;
 
 use rune::{Cursor, El, ScrollSpec, Span, Tx, col, el, icon, row};
 use ym_api::{LyricLine, LyricWord, LyricsSource, join_words};
@@ -258,9 +258,7 @@ fn lyric_line(i: usize, line: &LyricLine, active: bool, delta: isize, near: bool
 /// Unconstrained lyrics width, cached by lyrics generation and typography so window resizes
 /// clamp without re-measuring every line.
 fn lyrics_block_width(lyrics_gen: u64, l: &ym_api::Lyrics, style: rune::TextStyle, font: u8, max_w: f32, has_credit: bool, lang: Lang) -> f32 {
-    thread_local! {
-        static CACHE: RefCell<Option<(u64, f32)>> = const { RefCell::new(None) };
-    }
+    static CACHE: Mutex<Option<(u64, f32)>> = Mutex::new(None);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     lyrics_gen.hash(&mut hasher);
     (l.lines.as_ptr() as usize).hash(&mut hasher);
@@ -271,7 +269,7 @@ fn lyrics_block_width(lyrics_gen: u64, l: &ym_api::Lyrics, style: rune::TextStyl
     has_credit.hash(&mut hasher);
     (lang as u8).hash(&mut hasher);
     let key = hasher.finish();
-    if let Some(w) = CACHE.with_borrow(|c| c.and_then(|(k, w)| (k == key).then_some(w))) {
+    if let Some(w) = CACHE.lock().ok().and_then(|c| c.and_then(|(k, w)| (k == key).then_some(w))) {
         return w.clamp(COUNT_W.min(max_w), max_w);
     }
     let mut widest = if count_start(l).is_some() { COUNT_W } else { 0.0 };
@@ -294,7 +292,9 @@ fn lyrics_block_width(lyrics_gen: u64, l: &ym_api::Lyrics, style: rune::TextStyl
         }
     }
     let raw = widest.ceil() + 2.0;
-    CACHE.with_borrow_mut(|c| *c = Some((key, raw)));
+    if let Ok(mut c) = CACHE.lock() {
+        *c = Some((key, raw));
+    }
     raw.clamp(COUNT_W.min(max_w), max_w)
 }
 

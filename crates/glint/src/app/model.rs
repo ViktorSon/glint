@@ -368,6 +368,7 @@ pub enum Sheet {
 }
 
 /// Active boundless click-glow ripple mounted directly inside the pressed button.
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct ClickRipple {
     pub id: u64,

@@ -14,7 +14,7 @@ use crate::ui::kit::{self, GlowPress as _, Hover as _, label};
 
 /// Home screen: full-height 3D-textured fluid Wave stage paired with the infinite My Wave arc wheel.
 pub(super) fn home(s: &State, w: f32, h: f32) -> El {
-    crate::app::PAGE_KEY.with_borrow_mut(String::clear);
+    crate::app::clear_page_key();
     let rail = kit::rail_w();
     let page_w = (w - rail).max(280.0);
     let mut top = el().key("home-top").w(page_w).h(h).transition(Transition::none()).child(garden(s, page_w, h));

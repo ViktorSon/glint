@@ -2,9 +2,8 @@
 //! Albums, Singles, Artists, and Tracks (with search, sort, and genre/mood filters).
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use rune::{Cursor, El, GrowthSpec, TextStyle, col, el, icon, row, text_input};
 use ym_api::Track;
@@ -52,22 +51,22 @@ struct AlbumGroup {
     cover: Option<String>,
     is_single: bool,
     total_secs: u64,
-    tracks: Rc<[Track]>,
+    tracks: Arc<[Track]>,
 }
 
 struct ArtistGroup {
     id: String,
     name: String,
     cover: Option<String>,
-    tracks: Rc<[Track]>,
+    tracks: Arc<[Track]>,
 }
 
 struct DownloadedGroups {
-    done_tracks: Rc<[Track]>,
+    done_tracks: Arc<[Track]>,
     total_secs: u64,
-    albums: Rc<[AlbumGroup]>,
-    singles: Rc<[AlbumGroup]>,
-    artists: Rc<[ArtistGroup]>,
+    albums: Arc<[AlbumGroup]>,
+    singles: Arc<[AlbumGroup]>,
+    artists: Arc<[ArtistGroup]>,
 }
 
 struct AlbumAcc {
@@ -87,9 +86,7 @@ struct ArtistAcc {
     tracks: Vec<Track>,
 }
 
-thread_local! {
-    static GROUP_CACHE: RefCell<Option<(u64, Rc<DownloadedGroups>)>> = const { RefCell::new(None) };
-}
+static GROUP_CACHE: Mutex<Option<(u64, Arc<DownloadedGroups>)>> = Mutex::new(None);
 
 fn downloaded_fingerprint(s: &State) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -110,27 +107,26 @@ fn downloaded_fingerprint(s: &State) -> u64 {
     h
 }
 
-fn cached_downloaded_groups(s: &State) -> Rc<DownloadedGroups> {
+fn cached_downloaded_groups(s: &State) -> Arc<DownloadedGroups> {
     let fp = downloaded_fingerprint(s);
-    GROUP_CACHE.with_borrow_mut(|slot| {
-        if let Some((prev_fp, cached)) = slot.as_ref()
-            && *prev_fp == fp
-        {
-            return Rc::clone(cached);
-        }
-        let done_tracks = s.downloaded_list();
-        let total_secs: u64 = done_tracks.iter().filter_map(|t| t.duration_ms).sum::<u64>() / 1000;
-        let (albums, singles, artists) = group_downloaded(&done_tracks);
-        let built = Rc::new(DownloadedGroups {
-            done_tracks: done_tracks.into(),
-            total_secs,
-            albums: albums.into(),
-            singles: singles.into(),
-            artists: artists.into(),
-        });
-        *slot = Some((fp, Rc::clone(&built)));
-        built
-    })
+    let mut slot = GROUP_CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((prev_fp, cached)) = slot.as_ref()
+        && *prev_fp == fp
+    {
+        return Arc::clone(cached);
+    }
+    let done_tracks = s.downloaded_list();
+    let total_secs: u64 = done_tracks.iter().filter_map(|t| t.duration_ms).sum::<u64>() / 1000;
+    let (albums, singles, artists) = group_downloaded(&done_tracks);
+    let built = Arc::new(DownloadedGroups {
+        done_tracks: done_tracks.into(),
+        total_secs,
+        albums: albums.into(),
+        singles: singles.into(),
+        artists: artists.into(),
+    });
+    *slot = Some((fp, Arc::clone(&built)));
+    built
 }
 
 fn group_downloaded(tracks: &[Track]) -> (Vec<AlbumGroup>, Vec<AlbumGroup>, Vec<ArtistGroup>) {
@@ -244,7 +240,7 @@ fn group_row(
     cover: Option<&str>,
     round: bool,
     page: Option<Page>,
-    tracks: Rc<[Track]>,
+    tracks: Arc<[Track]>,
     load_art: bool,
 ) -> El {
     let lang = s.lang;
@@ -253,7 +249,7 @@ fn group_row(
     let cov_r = if round { cov * 0.5 } else { crate::ui::ds::cover_r_sm() };
     let h = if mobile { 68.0 } else { 60.0 };
     let btn_sz = if mobile { 36.0 } else { 34.0 };
-    let play_tracks = Rc::clone(&tracks);
+    let play_tracks = Arc::clone(&tracks);
     let del_tracks = tracks;
 
     let play_btn = row()
@@ -536,14 +532,14 @@ pub(super) fn downloads(s: &State, _w: f32) -> El {
                     );
                 }
                 let q_h = if mobile { 62.0 } else { 54.0 };
-                let q_items: Rc<[(String, bool)]> = active_ids
+                let q_items: Arc<[(String, bool)]> = active_ids
                     .into_iter()
                     .map(|id| (id, true))
                     .chain(failed_ids.into_iter().map(|id| (id, false)))
                     .collect();
                 let key = "dlm-queue-list";
                 let n = q_items.len();
-                let key_items = Rc::clone(&q_items);
+                let key_items = Arc::clone(&q_items);
                 let vlist = kit::bleed(
                     col()
                         .key(key)
@@ -571,8 +567,8 @@ pub(super) fn downloads(s: &State, _w: f32) -> El {
             } else {
                 let key = "dlm-albums-list";
                 let n = groups.albums.len();
-                let items = Rc::clone(&groups.albums);
-                let key_items = Rc::clone(&items);
+                let items = Arc::clone(&groups.albums);
+                let key_items = Arc::clone(&items);
                 kit::bleed(
                     col()
                         .key(key)
@@ -599,7 +595,7 @@ pub(super) fn downloads(s: &State, _w: f32) -> El {
                                     g.cover.as_deref(),
                                     false,
                                     Some(Page::Album(g.id.clone())),
-                                    Rc::clone(&g.tracks),
+                                    Arc::clone(&g.tracks),
                                     load,
                                 )
                             },
@@ -614,8 +610,8 @@ pub(super) fn downloads(s: &State, _w: f32) -> El {
             } else {
                 let key = "dlm-singles-list";
                 let n = groups.singles.len();
-                let items = Rc::clone(&groups.singles);
-                let key_items = Rc::clone(&items);
+                let items = Arc::clone(&groups.singles);
+                let key_items = Arc::clone(&items);
                 kit::bleed(
                     col()
                         .key(key)
@@ -642,7 +638,7 @@ pub(super) fn downloads(s: &State, _w: f32) -> El {
                                     g.cover.as_deref(),
                                     false,
                                     Some(Page::Album(g.id.clone())),
-                                    Rc::clone(&g.tracks),
+                                    Arc::clone(&g.tracks),
                                     load,
                                 )
                             },
@@ -657,8 +653,8 @@ pub(super) fn downloads(s: &State, _w: f32) -> El {
             } else {
                 let key = "dlm-artists-list";
                 let n = groups.artists.len();
-                let items = Rc::clone(&groups.artists);
-                let key_items = Rc::clone(&items);
+                let items = Arc::clone(&groups.artists);
+                let key_items = Arc::clone(&items);
                 kit::bleed(
                     col()
                         .key(key)
@@ -678,7 +674,7 @@ pub(super) fn downloads(s: &State, _w: f32) -> El {
                                 let sub = lang.tracks(g.tracks.len());
                                 let rkey = format!("dlm-art-{}", if g.id.is_empty() { g.name.as_str() } else { g.id.as_str() });
                                 let page = (!g.id.is_empty()).then_some(Page::Artist(g.id.clone()));
-                                group_row(s, rkey, g.name.clone(), sub, g.cover.as_deref(), true, page, Rc::clone(&g.tracks), load)
+                                group_row(s, rkey, g.name.clone(), sub, g.cover.as_deref(), true, page, Arc::clone(&g.tracks), load)
                             },
                         )
                         .on_visible_rows(move |_s: &mut State, range: std::ops::Range<usize>| record_visible_rows(key, range)),

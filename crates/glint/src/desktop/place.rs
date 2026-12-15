@@ -2,25 +2,24 @@
 //! saved (`window.json`) when it closes, and given to RUNE before it opens next time, unless that
 //! place is no longer on any display (a monitor unplugged since).
 
-use std::cell::RefCell;
+use std::sync::Mutex;
 
 use crate::store::{SavedWindow, Store};
 
-thread_local! {
-    /// The app's window, kept when it is created (`App::on_window`), to ask where it is.
-    static WINDOW: RefCell<Option<rune::WindowHandle>> = const { RefCell::new(None) };
-}
+static WINDOW: Mutex<Option<rune::WindowHandle>> = Mutex::new(None);
 
 pub fn keep_window(handle: &rune::WindowHandle) {
     #[cfg(windows)]
     super::resize::install(handle);
-    WINDOW.with(|w| *w.borrow_mut() = Some(handle.clone()));
+    if let Ok(mut w) = WINDOW.lock() {
+        *w = Some(handle.clone());
+    }
 }
 
 /// Saves where the window is now; a maximized or minimized one saves the frame restoring it
 /// returns to. Call it on the UI thread.
 pub fn save(store: &Store) {
-    let Some(p) = WINDOW.with(|w| w.borrow().as_ref().and_then(rune::WindowHandle::placement)) else { return };
+    let Some(p) = WINDOW.lock().ok().and_then(|w| w.as_ref().and_then(rune::WindowHandle::placement)) else { return };
     if p.full_screen {
         return;
     }
@@ -35,7 +34,7 @@ pub fn save(store: &Store) {
 /// open, so RUNE is told where the window stands now. Returns whether it was maximized, which
 /// a remade window doesn't keep on its own.
 pub fn hold(app: &rune::AppHandle<crate::app::State>) -> bool {
-    let Some(p) = WINDOW.with(|w| w.borrow().as_ref().and_then(rune::WindowHandle::placement)) else { return false };
+    let Some(p) = WINDOW.lock().ok().and_then(|w| w.as_ref().and_then(rune::WindowHandle::placement)) else { return false };
     if p.full_screen || p.minimized {
         return false;
     }
@@ -45,7 +44,7 @@ pub fn hold(app: &rune::AppHandle<crate::app::State>) -> bool {
 
 /// Whether the window is maximized now. None while it doesn't exist.
 pub fn maximized() -> Option<bool> {
-    WINDOW.with(|w| w.borrow().as_ref().and_then(rune::WindowHandle::placement)).map(|p| p.maximized)
+    WINDOW.lock().ok().and_then(|w| w.as_ref().and_then(rune::WindowHandle::placement)).map(|p| p.maximized)
 }
 
 /// Whether a rectangle intersects any connected display (cross-platform via `rune::displays`).

@@ -6,7 +6,8 @@ mod marquee;
 mod media;
 mod rows;
 
-use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use crate::fx::Slot as _;
 use rune::{Align, Color, El, ScrollSpec, TextStyle, Transition, Tx, col, el, icon, row, text};
@@ -51,64 +52,74 @@ pub const MOBILE_BAR_H: f32 = 66.0;
 pub const MOBILE_PAD: f32 = 16.0;
 pub const TABLET_PAD: f32 = 24.0;
 
-thread_local! {
-    static BAR_ON: Cell<bool> = const { Cell::new(false) };
-    static UNDER: Cell<bool> = const { Cell::new(false) };
-    static MOBILE: Cell<bool> = const { Cell::new(false) };
-    static TABLET: Cell<bool> = const { Cell::new(false) };
-    static SAFE_AREA: Cell<[f32; 4]> = const { Cell::new([0.0; 4]) };
-    static KEYBOARD_INSET: Cell<f32> = const { Cell::new(0.0) };
-    static CHROME_INSETS: Cell<[f32; 2]> = const { Cell::new([0.0; 2]) };
-    static RIPPLE_NOW: Cell<f64> = const { Cell::new(0.0) };
-    static RIPPLES: RefCell<Vec<crate::app::ClickRipple>> = const { RefCell::new(Vec::new()) };
-    static MENU_W: Cell<f32> = const { Cell::new(0.0) };
+static BAR_ON: AtomicBool = AtomicBool::new(false);
+static UNDER: AtomicBool = AtomicBool::new(false);
+static MOBILE: AtomicBool = AtomicBool::new(false);
+static TABLET: AtomicBool = AtomicBool::new(false);
+
+struct LayoutEnv {
+    safe_area: [f32; 4],
+    keyboard_inset: f32,
+    chrome_insets: [f32; 2],
+    menu_w: f32,
 }
+
+static ENV: Mutex<LayoutEnv> = Mutex::new(LayoutEnv {
+    safe_area: [0.0; 4],
+    keyboard_inset: 0.0,
+    chrome_insets: [0.0; 2],
+    menu_w: 0.0,
+});
 
 /// Resets the adaptive menu width accumulator before building a dropdown/popover's entries.
 pub fn begin_menu_measure() {
-    MENU_W.with(|c| c.set(0.0));
+    if let Ok(mut e) = ENV.lock() {
+        e.menu_w = 0.0;
+    }
 }
 
 /// Records the minimum card width needed to display a menu row without truncating its label.
 pub fn note_menu_w(w: f32) {
-    MENU_W.with(|c| {
-        if w > c.get() {
-            c.set(w);
-        }
-    });
+    if let Ok(mut e) = ENV.lock()
+        && w > e.menu_w
+    {
+        e.menu_w = w;
+    }
 }
 
 /// Returns the widest recorded menu row width since `begin_menu_measure()`.
 pub fn finish_menu_measure() -> f32 {
-    MENU_W.with(Cell::get)
+    ENV.lock().map_or(0.0, |e| e.menu_w)
 }
 
 pub fn set_layout_env(mobile: bool, tablet: bool, safe_area: [f32; 4], keyboard_inset: f32, chrome_insets: [f32; 2]) {
-    MOBILE.with(|c| c.set(mobile));
-    TABLET.with(|c| c.set(tablet));
-    SAFE_AREA.with(|c| c.set(safe_area));
-    KEYBOARD_INSET.with(|c| c.set(keyboard_inset.max(0.0)));
-    CHROME_INSETS.with(|c| c.set(chrome_insets));
+    MOBILE.store(mobile, Ordering::Relaxed);
+    TABLET.store(tablet, Ordering::Relaxed);
+    if let Ok(mut e) = ENV.lock() {
+        e.safe_area = safe_area;
+        e.keyboard_inset = keyboard_inset.max(0.0);
+        e.chrome_insets = chrome_insets;
+    }
 }
 
 pub fn is_mobile() -> bool {
-    MOBILE.with(Cell::get)
+    MOBILE.load(Ordering::Relaxed)
 }
 
 pub fn is_tablet() -> bool {
-    TABLET.with(Cell::get)
+    TABLET.load(Ordering::Relaxed)
 }
 
 pub fn chrome_leading() -> f32 {
-    CHROME_INSETS.with(|c| c.get()[0])
+    ENV.lock().map_or(0.0, |e| e.chrome_insets[0])
 }
 
 pub fn chrome_trailing() -> f32 {
-    CHROME_INSETS.with(|c| c.get()[1])
+    ENV.lock().map_or(0.0, |e| e.chrome_insets[1])
 }
 
 pub fn safe_area() -> [f32; 4] {
-    SAFE_AREA.with(Cell::get)
+    ENV.lock().map_or([0.0; 4], |e| e.safe_area)
 }
 
 pub fn safe_top() -> f32 {
@@ -120,7 +131,7 @@ pub fn safe_bottom() -> f32 {
 }
 
 pub fn keyboard_inset() -> f32 {
-    KEYBOARD_INSET.with(Cell::get)
+    ENV.lock().map_or(0.0, |e| e.keyboard_inset)
 }
 
 pub fn rail_w() -> f32 {
@@ -141,25 +152,18 @@ pub fn top_room() -> f32 {
     if is_mobile() { safe_top() + MOBILE_TOP_H + 2.0 } else { TITLE_H + 16.0 }
 }
 
-pub fn set_ripples(now: f64, ripples: &[crate::app::ClickRipple]) {
-    RIPPLE_NOW.with(|c| c.set(now));
-    RIPPLES.with_borrow_mut(|dst| {
-        dst.clear();
-        if !ripples.is_empty() {
-            dst.extend(ripples.iter().cloned());
-        }
-    });
-}
+pub fn set_ripples(_now: f64, _ripples: &[crate::app::ClickRipple]) {}
 
 pub fn set_bar_on(on: bool) {
-    BAR_ON.with(|c| c.set(on));
+    BAR_ON.store(on, Ordering::Relaxed);
 }
 
 pub fn foot_room() -> f32 {
+    let bar = BAR_ON.load(Ordering::Relaxed);
     if is_mobile() {
         let base = safe_bottom().max(keyboard_inset()) + MOBILE_NAV_H;
-        if BAR_ON.with(Cell::get) { base + MOBILE_BAR_H + 22.0 } else { base + 18.0 }
-    } else if BAR_ON.with(Cell::get) {
+        if bar { base + MOBILE_BAR_H + 22.0 } else { base + 18.0 }
+    } else if bar {
         DOCK_ZONE
     } else {
         56.0
@@ -167,11 +171,11 @@ pub fn foot_room() -> f32 {
 }
 
 pub fn set_under(on: bool) {
-    UNDER.with(|u| u.set(on));
+    UNDER.store(on, Ordering::Relaxed);
 }
 
 pub fn under() -> bool {
-    UNDER.with(Cell::get)
+    UNDER.load(Ordering::Relaxed)
 }
 
 /// Runs `f` with `under` temporarily set to `on` (used by virtualized row builders).
@@ -230,70 +234,6 @@ impl GlowPress for El {
     }
 }
 
-#[allow(dead_code)]
-fn attach_glow_press(mut el: El, radius: f32, solid: bool) -> El {
-    let Some(key) = el.key_ref().map(str::to_owned) else {
-        return el;
-    };
-    let press_key = key.clone();
-    el = el.on_any_press(move |s: &mut State, btn, p, _| s.trigger_ripple(&press_key, btn, p, solid));
-    let now = RIPPLE_NOW.with(Cell::get);
-    let use_shader = fx::ready();
-    // Always mount a single keyed overlay host so starting/ending a ripple never inserts or
-    // removes a sibling before unkeyed children (which previously shifted child paths and made
-    // icons/text jump or ghost on click).
-    let mut host = rune::el()
-        .key("rpl-host")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
-        .transition(Transition::none());
-    RIPPLES.with_borrow(|list| {
-        for r in list {
-            if r.key != key {
-                continue;
-            }
-            let age = (now - r.born).max(0.0) as f32;
-            if age >= 0.56 {
-                continue;
-            }
-            let node = if use_shader {
-                rune::el()
-                    .key(format!("rpl-{}", r.id))
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .radius(radius)
-                    .transition(Transition::none())
-                    .fx(fx::RIPPLE)
-                    .fx_data([r.origin[0], r.origin[1], age, if r.solid { 1.0 } else { 0.0 }])
-            } else {
-                let prog = (age / 0.56).clamp(0.0, 1.0);
-                let spread = 1.0 - (-age * 7.2).exp();
-                let env = (age / 0.05).clamp(0.0, 1.0) * (-(age - 0.04).max(0.0) * 5.0).exp() * (1.0 - prog * prog);
-                let base_c = match (th::light(), r.solid) {
-                    (false, false) | (true, true) => th::rgb(0xffffff),
-                    (false, true) => th::rgb(0x0b0c12),
-                    (true, false) => th::rgb(0x181a20),
-                };
-                let peak = if (th::light() && !r.solid) || (!th::light() && r.solid) { 0.20 } else { 0.34 };
-                let rad = (radius.max(16.0) * 2.4) * (0.45 + 1.35 * spread);
-                rune::el()
-                    .key(format!("rpl-{}", r.id))
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .radius(radius)
-                    .radial_gradient(r.origin, rad, [(0.0, base_c.alpha(peak * env)), (0.55, base_c.alpha(peak * 0.42 * env)), (1.0, base_c.alpha(0.0))])
-                    .transition(Transition::none())
-            };
-            host.push_child(node);
-        }
-    });
-    el.push_child(host);
-    el
-}
-
 /// Frosted smoked-glass tooltip look with a pointer droplet on the edge facing the hovered element.
 pub fn help_look(dark: bool) -> rune::HelpLook {
     rune::HelpLook::system(dark)
@@ -316,13 +256,11 @@ pub fn label(s: impl Into<String>, style: TextStyle, color: Color) -> El {
 
 /// Cached single-line text width measurement to avoid repeated shaping during commits.
 pub fn measure_w(s: &str, style: TextStyle) -> f32 {
-    use std::cell::RefCell;
     use std::collections::HashMap;
     use std::hash::{Hash, Hasher};
 
-    thread_local! {
-        static CACHE: RefCell<HashMap<u64, f32>> = RefCell::new(HashMap::new());
-    }
+    static CACHE: OnceLock<Mutex<HashMap<u64, f32>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
     style.family.hash(&mut h);
@@ -331,16 +269,16 @@ pub fn measure_w(s: &str, style: TextStyle) -> f32 {
     style.tracking.to_bits().hash(&mut h);
     style.line_height.to_bits().hash(&mut h);
     let key = h.finish();
-    if let Some(w) = CACHE.with_borrow(|c| c.get(&key).copied()) {
+    if let Some(w) = cache.lock().ok().and_then(|c| c.get(&key).copied()) {
         return w;
     }
     let w = text::measure(s, &[], style, None).0;
-    CACHE.with_borrow_mut(|c| {
+    if let Ok(mut c) = cache.lock() {
         if c.len() > 512 {
             c.clear();
         }
         c.insert(key, w);
-    });
+    }
     w
 }
 
@@ -473,41 +411,33 @@ pub fn dialog_head(key: &str, w: f32, title: &str, badge: Option<El>, body: Vec<
             .child(label(title.to_owned(), title_style, th::text()).wrap().w_full().align(Align::Center)),
     };
     let card_r = 28.0;
-    let card_tr = Transition::asymmetric(Transition::offset(0.0, 10.0), Transition::offset(0.0, 6.0)).springs(th::RISE);
-    let content_tr = Transition::opacity().springs(th::RISE);
+    let card_tr = Transition::asymmetric(
+        Transition::opacity().combined(Transition::scale(0.96)).combined(Transition::offset(0.0, 8.0)),
+        Transition::opacity().combined(Transition::scale(0.97)).combined(Transition::offset(0.0, 4.0)),
+    )
+    .springs(th::RISE);
     let kb = if mobile { keyboard_inset() } else { 0.0 };
-    let glass = crate::ui::ds::sheet_surface(
-        el().key(format!("{key}-glass"))
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full(),
+    let card = crate::ui::ds::sheet_surface(
+        col()
+            .key(format!("{key}-card"))
+            .role("dialog")
+            .label(title.to_owned())
+            .w(width)
+            .px(18.0)
+            .pt(24.0)
+            .pb(18.0)
+            .gap(16.0)
+            .offset(0.0, -(kb * 0.45)),
         card_r,
         1.0,
     )
     .shadow(0.0, 28.0, th::rgba(0x000000, if light { 0.16 } else { 0.56 }))
-    .transition(Transition::none());
-    let content = col()
-        .key(format!("{key}-content"))
-        .w_full()
-        .px(18.0)
-        .pt(24.0)
-        .pb(18.0)
-        .gap(16.0)
-        .transition(content_tr)
-        .child(head.focusable(true).tab_index(-1).autofocus())
-        .children(body)
-        .child(col().w_full().pt(4.0).gap(8.0).children(buttons));
-    let card = el()
-        .key(format!("{key}-card"))
-        .role("dialog")
-        .label(title.to_owned())
-        .w(width)
-        .offset(0.0, -(kb * 0.45))
-        .transition(card_tr)
-        .modal(true, dismiss)
-        .on_press(|_s: &mut State| {})
-        .child(glass)
-        .child(content);
+    .transition(card_tr)
+    .modal(true, dismiss)
+    .on_press(|_s: &mut State| {})
+    .child(head.focusable(true).tab_index(-1).autofocus())
+    .children(body)
+    .child(col().w_full().pt(4.0).gap(8.0).children(buttons));
     let scrim_tr = Transition::opacity().springs(th::RISE);
     el().key(key.to_owned())
         .absolute(0.0, 0.0)
@@ -572,7 +502,7 @@ pub fn scroll_page_bleed_top(key: impl Into<String>, body: El) -> El {
 fn page_shell(key: impl Into<String>, body: El, top_pad: f32, clamp_overscroll: bool) -> El {
     let key: String = key.into();
     let watch_key = key.clone();
-    crate::app::PAGE_KEY.with_borrow_mut(|k| k.clone_from(&key));
+    crate::app::set_page_key(&key);
     let mobile = is_mobile();
     let mut sc = col()
         .key(key)
@@ -649,7 +579,7 @@ fn scrollbar(scroll_key: &str, vp_h: f32, top_pad: f32, bottom_pad: f32) -> El {
 
 /// Interactive scrollbar for the active main page, mounted above the edge blur veils.
 pub fn page_scrollbar(h: f32) -> El {
-    let key = crate::app::PAGE_KEY.with_borrow(Clone::clone);
+    let key = crate::app::page_key();
     if key.is_empty() {
         return el().key("page-sb-none");
     }
@@ -661,7 +591,7 @@ pub fn wheel_to_page(e: El) -> El {
         if ev.precise || ev.mods.ctrl || ev.mods.cmd || ev.mods.shift || ev.dy == 0.0 || ev.dx.abs() > ev.dy.abs() {
             return false;
         }
-        let key = crate::app::PAGE_KEY.with_borrow(Clone::clone);
+        let key = crate::app::page_key();
         if key.is_empty() {
             return false;
         }

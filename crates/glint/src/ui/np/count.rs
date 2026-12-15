@@ -1,9 +1,8 @@
 //! Minimalist pre-lyrics bead loader that dissolves into grains colliding with the actual glyph
 //! contours of the first lyric line.
 
-use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use rune::{El, Shape, TextStyle, Transition, canvas, el};
 
@@ -250,9 +249,7 @@ fn build_contour(text: &str, style: TextStyle, lyric_font: u8, block_w: f32, ali
 }
 
 fn with_contour<R>(target: &TargetLine<'_>, block_w: f32, align: u8, f: impl FnOnce(&LetterContour) -> R) -> R {
-    thread_local! {
-        static CACHE: RefCell<Option<(u64, LetterContour)>> = const { RefCell::new(None) };
-    }
+    static CACHE: Mutex<Option<(u64, LetterContour)>> = Mutex::new(None);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     target.text.hash(&mut hasher);
     target.style.size.to_bits().hash(&mut hasher);
@@ -263,13 +260,12 @@ fn with_contour<R>(target: &TargetLine<'_>, block_w: f32, align: u8, f: impl FnO
     align.hash(&mut hasher);
     let key = hasher.finish();
 
-    CACHE.with_borrow_mut(|slot| {
-        if !slot.as_ref().is_some_and(|(k, _)| *k == key) {
-            let contour = build_contour(target.text, target.style, target.font, block_w, align);
-            *slot = Some((key, contour));
-        }
-        if let Some((_, contour)) = slot.as_ref() { f(contour) } else { unreachable!() }
-    })
+    let mut slot = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !slot.as_ref().is_some_and(|(k, _)| *k == key) {
+        let contour = build_contour(target.text, target.style, target.font, block_w, align);
+        *slot = Some((key, contour));
+    }
+    if let Some((_, contour)) = slot.as_ref() { f(contour) } else { unreachable!() }
 }
 
 /// Integrates a single grain under gravity and bounces/rolls it against the real glyph top contour.

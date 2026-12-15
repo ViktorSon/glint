@@ -5,8 +5,8 @@
 //! colours flow, so the same seed draws the same garden; a new start of the app, or the button
 //! that rolls them, draws another.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use rune::{El, Pixels, Transition, el};
 
@@ -185,15 +185,24 @@ struct CpuShapeKey {
 
 type CpuAuraKey = (u32, u8, u32, u8, bool, bool);
 
-thread_local! {
-    static CPU_SHAPE_CACHE: RefCell<HashMap<CpuShapeKey, Pixels>> = RefCell::new(HashMap::new());
-    static CPU_AURA_CACHE: RefCell<HashMap<CpuAuraKey, Pixels>> = RefCell::new(HashMap::new());
+fn cpu_shape_cache() -> &'static Mutex<HashMap<CpuShapeKey, Pixels>> {
+    static CACHE: OnceLock<Mutex<HashMap<CpuShapeKey, Pixels>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cpu_aura_cache() -> &'static Mutex<HashMap<CpuAuraKey, Pixels>> {
+    static CACHE: OnceLock<Mutex<HashMap<CpuAuraKey, Pixels>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Drops cached CPU-rendered Home shapes and wave textures when the main window hides.
 pub fn clear_cache() {
-    CPU_SHAPE_CACHE.with_borrow_mut(HashMap::clear);
-    CPU_AURA_CACHE.with_borrow_mut(HashMap::clear);
+    if let Ok(mut c) = cpu_shape_cache().lock() {
+        c.clear();
+    }
+    if let Ok(mut c) = cpu_aura_cache().lock() {
+        c.clear();
+    }
 }
 
 /// Pre-rendered CPU fallback for the soft ragged layered fluid morph behind Stage Home when GPU
@@ -204,7 +213,7 @@ fn cpu_wave_aura_pixels(seed: f32, form: u8, hue: f32, sat_scale: f32, hovered: 
     let s = sat_scale.clamp(0.0, 1.0);
     let sat_q = (s * 32.0).round() as u8;
     let key = (seed.to_bits(), form, hue_q, sat_q, hovered, light);
-    if let Some(p) = CPU_AURA_CACHE.with_borrow(|c| c.get(&key).cloned()) {
+    if let Some(p) = cpu_aura_cache().lock().ok().and_then(|c| c.get(&key).cloned()) {
         return p;
     }
     const W: usize = 220;
@@ -306,12 +315,12 @@ fn cpu_wave_aura_pixels(seed: f32, form: u8, hue: f32, sat_scale: f32, hovered: 
     }
     let pixels = Pixels::new();
     pixels.set(W as u32, H as u32, rgba);
-    CPU_AURA_CACHE.with_borrow_mut(|c| {
+    if let Ok(mut c) = cpu_aura_cache().lock() {
         if c.len() >= 8 {
             c.clear();
         }
         c.insert(key, pixels.clone());
-    });
+    }
     pixels
 }
 
@@ -323,7 +332,7 @@ fn cpu_shape_pixels(family: Family, form: u8, seed: f32, hue: f32, look: Look, s
     let px_side = (side.round() as u32).clamp(48, 220);
     let hue_q = (hue.rem_euclid(360.0) * 2.0).round() as u32;
     let key = CpuShapeKey { family: family as u32, form, seed: seed.to_bits(), hue_q, chosen: look.chosen, hovered: look.hovered, light, px_side };
-    if let Some(p) = CPU_SHAPE_CACHE.with_borrow(|c| c.get(&key).cloned()) {
+    if let Some(p) = cpu_shape_cache().lock().ok().and_then(|c| c.get(&key).cloned()) {
         return p;
     }
     let (chosen, hovered) = (look.chosen, look.hovered);
@@ -391,12 +400,12 @@ fn cpu_shape_pixels(family: Family, form: u8, seed: f32, hue: f32, look: Look, s
     }
     let pixels = Pixels::new();
     pixels.set(px_side, px_side, rgba);
-    CPU_SHAPE_CACHE.with_borrow_mut(|c| {
+    if let Ok(mut c) = cpu_shape_cache().lock() {
         if c.len() >= 20 {
             c.clear();
         }
         c.insert(key, pixels.clone());
-    });
+    }
     pixels
 }
 

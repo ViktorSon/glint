@@ -1,7 +1,7 @@
 //! Overflowing line marquee scrolling and row-width measurement cache.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use rune::{El, Transition, Tx, el, row};
 
@@ -11,8 +11,9 @@ use crate::app::State;
 const MARQUEE_GAP: f32 = 48.0;
 const MARQUEE_SPEED: f32 = 58.0;
 
-thread_local! {
-    static ROOM: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
+fn room_map() -> &'static Mutex<HashMap<String, f32>> {
+    static ROOM: OnceLock<Mutex<HashMap<String, f32>>> = OnceLock::new();
+    ROOM.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Renders a single-line widget inside `width`, looping smoothly when `line_w > width` and `moving`.
@@ -68,13 +69,13 @@ pub fn marquee_hover(key: String) -> impl Fn(&mut State, bool, &mut Tx) + 'stati
 }
 
 pub fn room(key: &str) -> f32 {
-    ROOM.with_borrow(|m| m.get(key).copied()).unwrap_or(f32::INFINITY)
+    room_map().lock().ok().and_then(|m| m.get(key).copied()).unwrap_or(f32::INFINITY)
 }
 
 /// Records `e`'s laid-out width for `key`, skipping rebuilds and key clones when unchanged.
 pub fn measure_room(e: El, key: String) -> El {
     e.on_layout_tx(move |_s: &mut State, r: [f32; 4], tx: &mut Tx| {
-        let changed = ROOM.with_borrow_mut(|m| {
+        let changed = room_map().lock().is_ok_and(|mut m| {
             if let Some(old) = m.get_mut(&key) {
                 let diff = (*old - r[2]).abs() > 1.0;
                 *old = r[2];

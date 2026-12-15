@@ -2,9 +2,9 @@
 //! lists, and My Wave helpers.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use rune::{Align, Cursor, El, GrowthSpec, TextStyle, Tx, col, el, icon, row};
 use ym_api::{Album, Artist, Playlist, ShelfItem, Track};
@@ -25,21 +25,30 @@ pub fn take_hscroll_dirty() -> bool {
     HSCROLL_DIRTY.swap(false, Ordering::Relaxed)
 }
 
-thread_local! {
-    static ROWS: RefCell<HashMap<String, [f32; 3]>> = RefCell::new(HashMap::new());
-    static GOING: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
-    static VROWS: RefCell<HashMap<String, std::ops::Range<usize>>> = RefCell::new(HashMap::new());
+fn rows_map() -> &'static Mutex<HashMap<String, [f32; 3]>> {
+    static MAP: OnceLock<Mutex<HashMap<String, [f32; 3]>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn going_map() -> &'static Mutex<HashMap<String, f32>> {
+    static MAP: OnceLock<Mutex<HashMap<String, f32>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn vrows_map() -> &'static Mutex<HashMap<String, std::ops::Range<usize>>> {
+    static MAP: OnceLock<Mutex<HashMap<String, std::ops::Range<usize>>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub(super) fn visible_row_window(key: &str, pad: usize, fallback_end: usize) -> std::ops::Range<usize> {
-    VROWS.with_borrow(|m| match m.get(key) {
+    match vrows_map().lock().ok().and_then(|m| m.get(key).cloned()) {
         Some(r) => r.start.saturating_sub(pad)..r.end.saturating_add(pad),
         None => 0..fallback_end,
-    })
+    }
 }
 
 pub(super) fn record_visible_rows(key: &str, range: std::ops::Range<usize>) -> bool {
-    VROWS.with_borrow_mut(|m| {
+    vrows_map().lock().is_ok_and(|mut m| {
         let changed = m.get(key).is_none_or(|prev| *prev != range);
         if changed {
             m.insert(key.to_owned(), range);
@@ -49,8 +58,8 @@ pub(super) fn record_visible_rows(key: &str, range: std::ops::Range<usize>) -> b
 }
 
 fn row_at(key: &str) -> Option<[f32; 3]> {
-    let [off, max, view] = ROWS.with_borrow(|m| m.get(key).copied())?;
-    let off = GOING.with_borrow(|m| m.get(key).copied()).unwrap_or(off);
+    let [off, max, view] = rows_map().lock().ok()?.get(key).copied()?;
+    let off = going_map().lock().ok().and_then(|m| m.get(key).copied()).unwrap_or(off);
     Some([off, max, view])
 }
 
@@ -88,17 +97,17 @@ pub(super) fn hscroll(s: &State, key: String, card: f32, cards: Vec<El>) -> El {
     kit::wheel_to_page(
         r.on_scroll_offset(move |p: rune::ScrollPos| {
             let mut bucket_changed = false;
-            ROWS.with_borrow_mut(|m| {
+            if let Ok(mut m) = rows_map().lock() {
                 let prev_bucket = m.get(&watch).map_or(0, |old| (old[0] / pitch).floor() as i32);
                 let next_bucket = (p.offset[0] / pitch).floor() as i32;
                 bucket_changed = prev_bucket != next_bucket;
                 m.insert(watch.clone(), [p.offset[0], p.max[0], p.viewport[0]]);
-            });
-            GOING.with_borrow_mut(|m| {
-                if m.get(&watch).is_some_and(|to| (to - p.offset[0]).abs() < 1.0) {
-                    m.remove(&watch);
-                }
-            });
+            }
+            if let Ok(mut m) = going_map().lock()
+                && m.get(&watch).is_some_and(|to| (to - p.offset[0]).abs() < 1.0)
+            {
+                m.remove(&watch);
+            }
             if bucket_changed {
                 HSCROLL_DIRTY.store(true, Ordering::Relaxed);
                 if let Some(app) = &app {
@@ -139,9 +148,9 @@ pub(super) fn row_arrows(s: &State, key: &str, n: usize, card: f32, w: f32) -> O
                 let k = ((view + CARD_GAP) / pitch).floor().max(1.0);
                 let to = (((off / pitch).round() + dir * k) * pitch).clamp(0.0, max);
                 tx.scroll_to(row_key.clone(), to, 0.0);
-                GOING.with_borrow_mut(|m| {
+                if let Ok(mut m) = going_map().lock() {
                     m.insert(row_key.clone(), to);
-                });
+                }
             });
         }
         b.build(&k).key(format!("{key}-arrow-{}", if dir < 0.0 { "prev" } else { "next" }))
@@ -198,15 +207,7 @@ where
                 kit::built_under(under, || row().w_full().h(row_h).pb(GRID_GAP).gap(GRID_GAP).children((start..end).map(|i| build_item(s, i, load_art))))
             },
         )
-        .on_visible_rows(move |_s: &mut State, range: std::ops::Range<usize>| {
-            VROWS.with_borrow_mut(|m| {
-                let changed = m.get(&watch_key).is_none_or(|prev| *prev != range);
-                if changed {
-                    m.insert(watch_key.clone(), range);
-                }
-                changed
-            })
-        })
+        .on_visible_rows(move |_s: &mut State, range: std::ops::Range<usize>| record_visible_rows(&watch_key, range))
 }
 
 pub(super) fn fit(w: f32, min: f32, gap: f32, max_cols: usize) -> (usize, f32) {

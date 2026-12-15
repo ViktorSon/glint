@@ -1,7 +1,7 @@
 //! UI spring animations (`Pop`) and scroll-thumb tracking.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 /// A pop-up that opens and closes on a spring: `t` is openness (0 shut, 1 open), `v` is velocity.
 ///
@@ -125,40 +125,63 @@ impl ScrollThumb {
     }
 }
 
-thread_local! {
-    /// Last reported `[offset, max]` scroll position for each scroll container key.
-    static PAGE_SCROLL: RefCell<HashMap<String, [f32; 2]>> = RefCell::new(HashMap::new());
-    /// Live thumb rectangles updated directly from `on_scroll_offset` without rebuilding the view.
-    static SCROLL_THUMBS: RefCell<HashMap<String, ScrollThumb>> = RefCell::new(HashMap::new());
-    /// Scroll key of the active page, used to forward wheel events over inner widgets.
-    pub static PAGE_KEY: RefCell<String> = const { RefCell::new(String::new()) };
+fn page_scroll_map() -> &'static Mutex<HashMap<String, [f32; 2]>> {
+    static MAP: OnceLock<Mutex<HashMap<String, [f32; 2]>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn scroll_thumbs_map() -> &'static Mutex<HashMap<String, ScrollThumb>> {
+    static MAP: OnceLock<Mutex<HashMap<String, ScrollThumb>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+static PAGE_KEY: Mutex<String> = Mutex::new(String::new());
+
+/// Records the scroll key of the active page (for forwarding wheel events over inner widgets).
+pub fn set_page_key(key: &str) {
+    if let Ok(mut k) = PAGE_KEY.lock() {
+        k.clear();
+        k.push_str(key);
+    }
+}
+
+/// Clears the active page scroll key (e.g. on non-scrolling Home).
+pub fn clear_page_key() {
+    if let Ok(mut k) = PAGE_KEY.lock() {
+        k.clear();
+    }
+}
+
+/// Returns the scroll key of the active page.
+pub fn page_key() -> String {
+    PAGE_KEY.lock().map(|k| k.clone()).unwrap_or_default()
 }
 
 /// Last reported `[offset, max]` scroll state for `key`.
 pub fn page_scroll(key: &str) -> Option<[f32; 2]> {
-    PAGE_SCROLL.with_borrow(|m| m.get(key).copied())
+    page_scroll_map().lock().ok()?.get(key).copied()
 }
 
 /// Records the latest scroll position and moves the matching live scrollbar thumb in place.
 pub fn report_scroll(key: &str, p: rune::ScrollPos) {
     let (offset, max) = (p.offset[1], p.max[1]);
-    PAGE_SCROLL.with_borrow_mut(|m| {
+    if let Ok(mut m) = page_scroll_map().lock() {
         if m.len() > 24 && !m.contains_key(key) {
             m.retain(|k, _| !k.starts_with("sheet-scroll-"));
         }
         m.insert(key.to_owned(), [offset, max]);
-    });
-    SCROLL_THUMBS.with_borrow(|m| {
-        if let Some(t) = m.get(key) {
-            t.sync(offset, max);
-        }
-    });
+    }
+    if let Ok(m) = scroll_thumbs_map().lock()
+        && let Some(t) = m.get(key)
+    {
+        t.sync(offset, max);
+    }
 }
 
 /// Registers geometry for `key`'s scrollbar thumb and returns its live `[x, y, w, h]` handle.
 pub fn scroll_thumb(key: &str, vp_h: f32, track_h: f32, x: f32, w: f32) -> rune::Live<[f32; 4]> {
     let pos = page_scroll(key).unwrap_or([0.0, 0.0]);
-    SCROLL_THUMBS.with_borrow_mut(|m| {
+    if let Ok(mut m) = scroll_thumbs_map().lock() {
         if m.len() > 24 && !m.contains_key(key) {
             m.retain(|k, _| !k.starts_with("sheet-scroll-"));
         }
@@ -168,18 +191,19 @@ pub fn scroll_thumb(key: &str, vp_h: f32, track_h: f32, x: f32, w: f32) -> rune:
         t.x = x;
         t.w = w;
         t.sync(pos[0], pos[1]);
-        t.rect.clone()
-    })
+        return t.rect.clone();
+    }
+    rune::Live::new([x, 0.0, 0.0, 0.0])
 }
 
 /// Drops cached scroll state for `key` (called before switching to a page so stale thumbs hide).
 pub fn clear_scroll(key: &str) {
-    PAGE_SCROLL.with_borrow_mut(|m| {
+    if let Ok(mut m) = page_scroll_map().lock() {
         m.remove(key);
-    });
-    SCROLL_THUMBS.with_borrow(|m| {
-        if let Some(t) = m.get(key) {
-            t.sync(0.0, 0.0);
-        }
-    });
+    }
+    if let Ok(m) = scroll_thumbs_map().lock()
+        && let Some(t) = m.get(key)
+    {
+        t.sync(0.0, 0.0);
+    }
 }

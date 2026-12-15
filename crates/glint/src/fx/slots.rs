@@ -350,6 +350,31 @@ impl Gfx {
                 }
             }
         }
+        // When a snapshot scope already builds a full-viewport blur pyramid for `Glass`,
+        // reuse that same pyramid for any `Veil` in the same scope instead of running a second
+        // multi-pass downsample pyramid.
+        if let Some(r) = full_reg {
+            for (snap_pos, &snap_idx) in self.snaps.iter().enumerate() {
+                let next = self.snaps.get(snap_pos + 1).copied().unwrap_or(u32::MAX);
+                let start = self.jobs.partition_point(|(n, _)| *n <= snap_idx);
+                let has_glass = self.jobs[start..].iter().take_while(|(n, _)| *n < next).any(|(_, j)| j.pipe == Pipe::Glass);
+                if !has_glass {
+                    continue;
+                }
+                let snap_tag = 1 + (snap_pos % 8) as u8;
+                for (n, job) in &mut self.jobs[start..] {
+                    if *n >= next {
+                        break;
+                    }
+                    if job.pipe == Pipe::Veil && job.region.is_some() {
+                        job.region = Some(r);
+                        job.tag = snap_tag;
+                        job.shared = true;
+                        gpu.patch_region(job.u, r.rect);
+                    }
+                }
+            }
+        }
         summary
     }
 

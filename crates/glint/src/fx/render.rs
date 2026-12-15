@@ -236,8 +236,22 @@ impl Gfx {
         }
         self.was_building = building;
 
-        let pyramid_key = {
-            let snap_limit = self.snaps.last().copied().unwrap_or(0) as usize;
+        let snap_limit = self
+            .snaps
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(pos, &idx)| {
+                let next = self.snaps.get(pos + 1).copied().unwrap_or(u32::MAX);
+                let start = self.jobs.partition_point(|(n, _)| *n <= idx);
+                self.jobs[start..]
+                    .iter()
+                    .take_while(|(n, _)| *n < next)
+                    .any(|(_, j)| matches!(j.pipe, Pipe::Glass | Pipe::Veil))
+                    .then_some(idx as usize)
+            })
+            .unwrap_or(0);
+        let pyramid_key = if snap_limit > 0 {
             let look = look_of(f, snap_limit) ^ ((pass_size[0] as u64) << 32) ^ (pass_size[1] as u64);
             let stage_live = st.settings.stage.effects > 0 || (st.settings.backdrop.on && st.settings.backdrop.effect == 2);
             let fast_dynamic = !reduced
@@ -248,12 +262,16 @@ impl Gfx {
                         || (stage_live && job.pipe == Pipe::Stage)
                 });
             let key = if fast_dynamic {
-                look ^ ((f.rt.clock * 30.0) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                // 15 Hz pyramid refresh is visually indistinguishable through sigma=24..36 blur
+                // while halving dynamic blur GPU bandwidth on desktop and mobile.
+                look ^ ((f.rt.clock * 15.0) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
             } else {
                 look
             };
             self.last_pyr_key = key;
             key
+        } else {
+            self.last_pyr_key
         };
         self.flowing = summary.flows;
         for m in self.bars.iter_mut().skip(summary.bars_n) {
@@ -319,14 +337,17 @@ impl Gfx {
                     && let EffectPhase::Backdrop(enc) = phase
                     && let Some(bd) = s.backdrop
                 {
-                    if let (Some(r), Some(fu)) = (full_reg, full_u) {
+                    let next = snaps.iter().copied().find(|&n| n > s.index).unwrap_or(u32::MAX);
+                    let start = jobs.partition_point(|(n, _)| *n <= s.index);
+                    let has_glass = jobs[start..].iter().take_while(|(n, _)| *n < next).any(|(_, j)| j.pipe == Pipe::Glass);
+                    if has_glass
+                        && let (Some(r), Some(fu)) = (full_reg, full_u)
+                    {
                         let full_tag = 1 + (snap_pos % 8) as u8;
                         let snap_key = pyramid_key ^ ((snap_pos as u64).wrapping_mul(0x517c_c1b7_2722_0a95));
                         gpu.pyramid(device, enc, bd, fu, &r, full_tag, snap_key);
                         gpu.last_full_pyr = Some((r.dims, r.rect, full_tag));
                     }
-                    let next = snaps.iter().copied().find(|&n| n > s.index).unwrap_or(u32::MAX);
-                    let start = jobs.partition_point(|(n, _)| *n <= s.index);
                     for (n, other) in &jobs[start..] {
                         if *n >= next {
                             break;

@@ -396,6 +396,19 @@ impl Gpu {
         slot
     }
 
+    /// Updates `u.region` for a previously staged uniform slot so `Veil` jobs can share a
+    /// snapshot's full-viewport blur pyramid instead of building a second pyramid.
+    pub fn patch_region(&mut self, slot: usize, rect: [f32; 4]) {
+        if let Some(u) = self.shadow.get_mut(slot) {
+            u.region = rect;
+            let stride = self.ustride as usize;
+            let off = slot * stride;
+            if off + size_of::<U>() <= self.shadow_bytes.len() {
+                self.shadow_bytes[off..off + size_of::<U>()].copy_from_slice(bytemuck::bytes_of(u));
+            }
+        }
+    }
+
     /// Records one draw of `pipe` into the open pass.
     pub fn draw(&mut self, device: &wgpu::Device, pass: &mut wgpu::RenderPass<'_>, format: wgpu::TextureFormat, pipe: Pipe, u: usize, b: Binds<'_>) {
         let Some(pipeline) = self.pipes.get(&(format, pipe)) else { return };

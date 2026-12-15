@@ -98,7 +98,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(if desktop_chrome { th::chrome_bg() } else { th::bg() })
         .hover_motion_within(rune::Spring::new(0.16, 0.0), rune::Spring::new(0.24, 0.0))
         .child(el().key("fx-pulse").absolute(0.0, 0.0).size(0.0, 0.0).live_offset(&s.fx_pulse).transition(Transition::none()));
-    if !np_full && !desktop_chrome {
+    if !logged_in {
         app = app.child(el().key("field").absolute(0.0, 0.0).w_full().h_full().fx(fx::FIELD).paint_order(PAINT_FIELD));
     }
     if logged_in {
@@ -138,7 +138,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .paint_order(PAINT_PAGE)
                     .transition(Transition::none())
                     .motion(rune::Spring::NONE)
-                    .child(el().key("field").absolute(0.0, 0.0).w_full().h_full().fx(fx::FIELD).paint_order(PAINT_FIELD))
                     .child(page)
             } else {
                 let mut st = el()
@@ -152,9 +151,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }
                 st.child(page)
             };
-            // Capture the post-page backdrop snapshot when live glass surfaces above the page need it.
-            // On Home while Now Playing is mid-glide, Home already carries `hm-snap` and the
-            // titlebar nav chips are flat, so skipping this second full-window copy cuts GPU stalls.
+            // Capture the post-page backdrop snapshot only when chrome above the page needs it
+            // (veil/dock on non-Home pages, mobile chrome, or active overlays). Desktop Home
+            // already carries `hm-snap` for its own glass controls and has flat rail/titlebar.
             let any_overlay = bar_vis
                 || s.menu_visible()
                 || s.vol_visible()
@@ -166,7 +165,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 || s.download_confirm.is_some()
                 || s.delete_playlist_confirm.is_some()
                 || s.delete_download_confirm.is_some();
-            let need_snap = !stage_home || any_overlay || fx::glass_enabled();
+            let need_snap = mobile || !stage_home || any_overlay;
             app = app.child(stage);
             if need_snap {
                 app = app.child(kit::snapshot());
@@ -200,9 +199,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         if np_open || np_moving {
             app = app.child(np::page(s, w, h, if np_full { 1.0 } else { np_t }, np_open, np_full));
         }
-        // Snapshot the Now Playing layer for top-level frosted glass chrome (`np_close`, popovers, sheets).
+        // Snapshot the Now Playing layer for desktop frosted glass chrome (`np_close`, desktop popovers).
+        // Mobile Now Playing uses opaque sheets and has no glass close button, so skipping this avoids
+        // an extra full-screen framebuffer copy and blur pyramid every frame on phones.
         let np_overlay = s.menu_visible() || s.track_menu_visible() || s.popover_visible() || s.sheet_visible();
-        if (np_full && np_overlay) || ((np_open || np_moving) && fx::glass_enabled()) {
+        if !mobile && ((np_full && np_overlay) || ((np_open || np_moving) && fx::glass_enabled())) {
             app = app.child(kit::snapshot().key("np-top-snap"));
         }
         // Closing (or browsing) on desktop: bar sits above the fading `np` curtain so `bar-cover`

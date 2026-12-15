@@ -1,4 +1,5 @@
 param(
+    [string]$Abi = "",
     [string]$Keystore = $env:RUNE_ANDROID_KEYSTORE,
     [string]$KeyAlias = $(if ($env:RUNE_ANDROID_KEY_ALIAS) { $env:RUNE_ANDROID_KEY_ALIAS } else { "glint" }),
     [string]$StorePass = $env:RUNE_ANDROID_STORE_PASS,
@@ -47,6 +48,9 @@ if ($CreateKeystore) {
 }
 
 $argsList = @("android", "build", "--manifest-path", ".\crates\glint\Cargo.toml", "--release")
+if ($Abi) {
+    $argsList += @("--abi", $Abi)
+}
 
 if (Test-Path $Keystore) {
     if (-not $StorePass) {
@@ -66,7 +70,8 @@ if ($LASTEXITCODE -ne 0) {
     throw "rune android build failed with exit code $LASTEXITCODE"
 }
 
-$apks = Get-ChildItem -Path (Join-Path $PSScriptRoot "..\target") -Recurse -Filter "*.apk" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+$filter = if ($Abi) { "glint-$Abi.apk" } else { "*.apk" }
+$apks = Get-ChildItem -Path (Join-Path $PSScriptRoot "..\target") -Recurse -Filter $filter -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
 if ($apks) {
     $latest = $apks[0]
     $mb = [Math]::Round($latest.Length / 1MB, 2)

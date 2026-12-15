@@ -135,19 +135,16 @@ fn filter_bar_with(
     on_pick: fn(&mut State, String),
 ) -> Option<El> {
     type ChipCache = ((usize, usize, Lang), Vec<(String, String)>);
-    thread_local! {
-        static CACHE: std::cell::RefCell<ChipCache> =
-            const { std::cell::RefCell::new(((0, 0, Lang::Ru), Vec::new())) };
-    }
+    static CACHE: std::sync::Mutex<ChipCache> = std::sync::Mutex::new(((0, 0, Lang::Ru), Vec::new()));
     let key = (tracks.as_ptr() as usize, tracks.len(), s.lang);
-    let chips = CACHE.with(|c| {
-        let mut guard = c.borrow_mut();
+    let chips = {
+        let mut guard = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.0 != key {
             guard.1 = liked_filter_chips(tracks, s.lang);
             guard.0 = key;
         }
         guard.1.clone()
-    });
+    };
     if chips.len() <= 1 {
         return None;
     }
@@ -709,7 +706,7 @@ fn overview(s: &State, w: f32) -> El {
         } else if dl_total > 0 {
             dl_mgr_pill = dl_mgr_pill.child(label(dl_total.to_string(), TextStyle::new(11.5, 520.0).family(th::SANS).lh(14.0), th::text3()));
         }
-        let mut quick_row = row()
+        let quick_row = row()
             .key("lib-bento-pills")
             .gap(8.0)
             .py(2.0)
@@ -720,11 +717,9 @@ fn overview(s: &State, w: f32) -> El {
             .child(dl_mgr_pill)
             .child(bento_nav_pill("lib-pill-pl", S::Playlists.get(lang), pl_count, LibTab::Playlists))
             .child(bento_nav_pill("lib-pill-al", S::Albums.get(lang), al_count, LibTab::Albums))
-            .child(bento_nav_pill("lib-pill-ar", S::Artists.get(lang), ar_count, LibTab::Artists));
-        if dl_total > 0 {
-            quick_row = quick_row.child(bento_nav_pill("lib-pill-dl", S::DownloadedTracks.get(lang), Some(dl_total), LibTab::Downloads));
-        }
-        quick_row = quick_row.child(bento_nav_pill("lib-pill-dis", S::MyDislikes.get(lang), None, LibTab::Dislikes));
+            .child(bento_nav_pill("lib-pill-ar", S::Artists.get(lang), ar_count, LibTab::Artists))
+            .child(bento_nav_pill("lib-pill-dl", S::DownloadedTracks.get(lang), (dl_total > 0).then_some(dl_total), LibTab::Downloads))
+            .child(bento_nav_pill("lib-pill-dis", S::MyDislikes.get(lang), None, LibTab::Dislikes));
         kit::wheel_to_page(quick_row)
     } else {
         let mut tiles = row()
@@ -887,26 +882,79 @@ fn overview(s: &State, w: f32) -> El {
     }
 
     // ---- 5. Downloaded tracks ------------------------------------------------------------------
-    if dl_total > 0 {
+    let dl_body = if dl_total > 0 {
         let dl_preview: Vec<Track> = s
             .download_order
             .iter()
             .filter(|id| matches!(s.downloads.get(*id), Some(DownloadState::Done)))
             .filter_map(|id| s.downloaded_tracks.get(id))
-            .take(8)
+            .take(if mobile { 4 } else { 8 })
             .cloned()
             .collect();
-        let dl_grid = compact_track_grid(s, &dl_preview, ListSrc::Downloads, "ov-dl", cw);
-        body = body.child(kit::rise(
-            col()
-                .key("lib-ov-downloads")
+        compact_track_grid(s, &dl_preview, ListSrc::Downloads, "ov-dl", cw)
+    } else {
+        let empty_title = if dl_active > 0 {
+            if lang == Lang::Ru { format!("Скачивается: {dl_active}") } else { format!("Downloading: {dl_active}") }
+        } else if lang == Lang::Ru {
+            "Нет скачанных треков".to_owned()
+        } else {
+            "No downloaded tracks".to_owned()
+        };
+        let empty_sub = if lang == Lang::Ru {
+            "Откройте загрузки, чтобы слушать офлайн"
+        } else {
+            "Open downloads for offline listening"
+        };
+        let card_r = crate::ui::ds::row_r();
+        crate::ui::ds::block_surface(
+            row()
+                .key("lib-ov-dl-empty")
+                .role("button")
+                .label(S::DownloadedTracks.get(lang))
                 .w_full()
-                .gap(10.0)
-                .child(section_link(s, "lib-ov-dl-h", S::DownloadedTracks.get(lang), LibTab::Downloads, None))
-                .child(dl_grid),
-            3,
-        ));
-    }
+                .px(14.0)
+                .py(12.0)
+                .gap(12.0)
+                .items_center()
+                .cursor(Cursor::Pointer)
+                .hov(th::glass_hover())
+                .glow_press(card_r)
+                .on_press(|s: &mut State| s.load_library_tab(LibTab::Downloads)),
+            card_r,
+        )
+        .child(
+            row()
+                .w(40.0)
+                .h(40.0)
+                .radius(12.0)
+                .continuous_corners()
+                .center()
+                .fill(th::rgb(0x3dd27f).alpha(0.14))
+                .child(if dl_active > 0 {
+                    kit::spin(icon(&icons::SPINNER, 18.0).color(th::rgb(0x3dd27f)))
+                } else {
+                    icon(&icons::DOWNLOAD, 18.0).color(th::rgb(0x3dd27f))
+                }),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(label(empty_title, crate::ui::ds::row_title(), th::text()).truncate())
+                .child(label(empty_sub.to_owned(), crate::ui::ds::row_sub(), th::text2()).truncate()),
+        )
+        .child(icon(&icons::CHEVRON_RIGHT, 17.0).color(th::text3()))
+    };
+    body = body.child(kit::rise(
+        col()
+            .key("lib-ov-downloads")
+            .w_full()
+            .gap(10.0)
+            .child(section_link(s, "lib-ov-dl-h", S::DownloadedTracks.get(lang), LibTab::Downloads, None))
+            .child(dl_body),
+        3,
+    ));
 
     kit::scroll_page_live(LibTab::Overview.scroll_key(), body)
 }

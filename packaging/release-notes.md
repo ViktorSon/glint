@@ -26,19 +26,22 @@ Changed:
 - Replaced the full-width top window bar on desktop with an adaptive top-left chrome tab sized to the back/forward buttons and page title, with smooth concave corners and a matching dark bottom-left curve along the sidebar.
 - Removed duplicated desktop headings on Downloads, Collection Downloads, and Favorite Artists so the page content aligns straight below the window header.
 - Redesigned the sign-in screen from scratch with an animated dithered aurora gradient backdrop, floating glass card, browser URL preview, live token detection, and plain three-step instructions.
-- Redesigned the mobile Now Playing screen with higher control placement, a VK-style bottom arch for Queue (with track count) and Lyrics, a top-right Share button, Like and More paired beside the title, a centered audio quality pill in the seek row, and a cleaner 58px Play/Pause button.
-- Redesigned confirmation and playlist dialogs as compact frosted-glass squircles with lighter centered titles, clear descriptions, borderless options, and vertically stacked action pills.
+- Redesigned the mobile Now Playing screen with higher control placement, wider spacing between the seek bar and transport buttons, a 52px Play/Pause circle with a larger icon, three cover-tinted translucent quick-action pills (Quality, Sleep Timer, Download) without blur, a centered "My Wave by track" banner, a bottom arch for Queue (with track count) and Lyrics, a top-right Share button, and Like and More beside the title.
+- Redesigned confirmation dialogs, action modals, details panels, bottom sheets, and Settings to use dense matte continuous-corner surfaces instead of backdrop blur, with synchronized open and close animations.
+- Reduced GPU and CPU overhead on desktop and mobile by sharing blur pyramids between glass and edge veils, skipping redundant backdrop snapshots on mobile Now Playing and desktop Home, lowering dynamic blur refresh to 15 Hz, and stopping idle shaders from redrawing static pages while music plays.
 - Allowed desktop Home My Wave wheel titles to wrap up to two lines instead of cutting off on a single line.
 - Updated RUNE to commit `e816bf7` with Android build and thread fixes, nested growth and virtual-list layout fixes, rounded-clip border fixes, and faster text layout.
 
 Fixed:
 
+- Fixed Android crashes with `fatal runtime error: out of TLS keys, aborting` by replacing all 27 `thread_local!` slots in Glint with shared static atomics and mutexes.
 - Fixed streaming playback crashes on Android by storing progressive stream buffers and update APKs in the app cache directory instead of `/data/local/tmp`, and capped consecutive auto-skips after repeated playback failures.
 - Fixed Artist, Album, and Playlist pages hanging or crashing on mobile by adding a 1.5s timeout and retry cooldown to `fkcensor` fetches, unmounting outgoing mobile scroll pages cleanly during navigation, separating loading/ready hero keys, and adding the missing top-left back button.
 - Fixed editorial, generated, and other users' playlists showing the "Upload track" button or accepting drag-and-drop uploads and reordering.
 - Fixed crashes when navigating between playlists, artists, and virtualized lists by updating RUNE's nested growth handling and restoring growth specs on all vertical virtual lists.
 - Fixed freezes on the Downloads page with large offline libraries by caching album/single/artist grouping and virtualizing the active download queue.
-- Fixed backdrop blur disappearing or popping in late while opening dialogs, settings, menus, and glass controls during motion.
+- Fixed an empty blurred box flashing before modal content appeared or after it faded out by removing modal backdrop blur and tying surface and content opacity to the same animation.
+- Fixed the Downloaded Tracks section missing at the bottom of the mobile Collection overview when no tracks are downloaded yet.
 - Fixed a purple background flash when reopening the main window from the floating mini-player or tray by resetting GPU state cleanly and showing the launch screen while shaders warm up.
 - Fixed frame rate dropping to 30 fps during active animations by raising the unfocused and ambient frame cap to 90 fps.
 - Fixed "Add to playlist" truncating in track menus by accounting for trailing chevron icons when measuring menu width.

@@ -54,7 +54,7 @@ const MOBILE_ARCH_H: f32 = 56.0;
 /// top margin, title/artist lines, seek bar, times, transport, mobile pills/wave or desktop utility/wave.
 fn classic_controls_h(s: &State, h: f32) -> f32 {
     if kit::is_mobile() {
-        return 18.0 + 48.0 + 14.0 + 22.0 + 2.0 + 16.0 + 24.0 + 52.0 + 20.0 + 42.0 + 14.0 + 54.0;
+        return 18.0 + 48.0 + 14.0 + 22.0 + 2.0 + 16.0 + 22.0 + 52.0 + 28.0 + 42.0 + 14.0 + 54.0;
     }
     let tight = h < 660.0;
     let mut v = if tight { 10.0 } else { 14.0 }
@@ -502,7 +502,7 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
         let transport = row()
             .w(ctl)
             .h(play_btn)
-            .mt(if mobile { 24.0 } else if tight_h { 6.0 } else { 8.0 })
+            .mt(if mobile { 22.0 } else if tight_h { 6.0 } else { 8.0 })
             .items_center()
             .justify_between()
             .child(kit::quiet_toggle("np-shuffle", &np_icons::SHUFFLE, small_glyph, small_btn, s.player.shuffle, S::Shuffle.get(lang)).on_press(|s: &mut State| s.toggle_shuffle()))
@@ -528,11 +528,9 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
             let pill_h = 42.0;
             let pill_r = pill_h * 0.5;
             let pill_w = ((ctl - 32.0) / 3.0).clamp(76.0, 96.0).round();
-            let pill_bg = if light { th::rgba(0xffffff, 0.54) } else { th::rgba(0x14151a, 0.56) };
-            let pill_border = if light { th::rgba(0x000000, 0.08) } else { th::rgba(0xffffff, 0.09) };
-            let pill_tint = super::blobs::cover_tint(s.palette.wave, light, if light { 0.10 } else { 0.18 });
+            let pill_bg = th::veil(if light { 0.07 } else { 0.11 });
             let make_pill = |key: &'static str, lbl: &str, active: bool, glyph: El| {
-                let mut p_el = row()
+                row()
                     .key(key)
                     .role("button")
                     .label(lbl)
@@ -541,17 +539,12 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
                     .w(pill_w)
                     .h(pill_h)
                     .radius(pill_r)
-                    .clip_rounded(pill_r)
                     .center()
                     .cursor(Cursor::Pointer)
                     .fill(pill_bg)
-                    .border(1.0, pill_border)
-                    .hov(th::veil(0.08))
-                    .glow_press(pill_r);
-                if let Some(tint) = pill_tint {
-                    p_el = p_el.child(el().absolute(0.0, 0.0).w_full().h_full().fill(tint).transition(Transition::none()));
-                }
-                p_el.child(glyph)
+                    .hov(th::glass_hover())
+                    .glow_press(pill_r)
+                    .child(glyph)
             };
             let q_open = s.popover_open && matches!(&s.popover, Some(Popover::Quality { anchor }) if anchor == "np-m-quality");
             let q_pill = make_pill(
@@ -601,7 +594,7 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
                 .key("np-mobile-pills")
                 .w(ctl)
                 .h(pill_h)
-                .mt(20.0)
+                .mt(28.0)
                 .items_center()
                 .justify_between()
                 .child(q_pill)
@@ -1226,10 +1219,8 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
                     s.set_np_tab(NpTab::Lyrics);
                 });
             }
-            let arch_bg = if light { th::rgba(0xffffff, 0.54 * c_body) } else { th::rgba(0x14151a, 0.56 * c_body) };
-            let arch_border = if light { th::rgba(0x000000, 0.08 * c_body) } else { th::rgba(0xffffff, 0.09 * c_body) };
-            let arch_tint = super::blobs::cover_tint(s.palette.wave, light, (if light { 0.10 } else { 0.18 }) * c_body);
-            let mut arch = col()
+            let arch_bg = th::veil((if light { 0.07 } else { 0.11 }) * c_body);
+            let arch = col()
                 .key("np-mobile-arch")
                 .pin(Some(0.0), None, Some(0.0), Some(0.0))
                 .h(arch_h)
@@ -1238,11 +1229,7 @@ pub fn page(s: &State, w: f32, h: f32, come: f32, front: bool, settled: bool) ->
                 .continuous_corners()
                 .clip_corners(arch_r)
                 .fill(arch_bg)
-                .border(1.0, arch_border)
                 .transition(Transition::none());
-            if let Some(tint) = arch_tint {
-                arch = arch.child(el().absolute(0.0, 0.0).w_full().h_full().fill(tint).transition(Transition::none()));
-            }
             let tabs_row = row().w_full().h(MOBILE_ARCH_H).items_center().child(q_tab).child(l_tab);
             root = root.child(arch.child(tabs_row));
         }

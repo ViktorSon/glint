@@ -214,9 +214,9 @@ impl Gfx {
             _ => Pipe::Mood,
         };
         let order = (flags >> 2) as f32;
-        // Ribbons use `order` to pack fade-out alpha, not a stagger delay, so don't keep `summary.moving`
-        // hot after mount on an unhovered static wave card.
-        let appear = if still || pipe == Pipe::Ribbon { 1.0 } else { ease_out(((m[2] - 0.04 * order) / 0.55).clamp(0.0, 1.0)) };
+        // Ribbons and the Home fluid wave paint at full strength immediately on mount so swiping
+        // back from Now Playing never fades the Home wave and its glass backdrop up from black.
+        let appear = if still || matches!(pipe, Pipe::Ribbon | Pipe::Wave) { 1.0 } else { ease_out(((m[2] - 0.04 * order) / 0.55).clamp(0.0, 1.0)) };
         summary.moving |= appear < 1.0;
         let mut hue = d[2];
         let whole = hue <= -500.0;

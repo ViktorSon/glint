@@ -258,9 +258,11 @@ impl Gpu {
     /// so D3D12 command allocators and staging memory do not pile up under DWM throttling.
     pub fn finish(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2]) {
         let frame = self.frame;
-        let keep = if self.size == size { BIND_KEEP } else { 1 };
+        let same_size = self.size == size;
+        let keep = if same_size { BIND_KEEP } else { 1 };
+        let keep_full = same_size.then(|| self.last_full_pyr.map(|(d, _, tag)| (d[0], d[1], tag))).flatten();
         self.size = size;
-        self.pyrs.retain(|_, p| frame - p.used < keep);
+        self.pyrs.retain(|k, p| frame - p.used < keep || keep_full == Some(*k));
         if let Some((dims, _, tag)) = self.last_full_pyr
             && !self.pyrs.contains_key(&(dims[0], dims[1], tag))
         {

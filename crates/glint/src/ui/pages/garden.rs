@@ -1088,13 +1088,9 @@ pub(super) fn garden(s: &State, cw: f32, h: f32) -> El {
         .glow_press(19.0)
         .child(mini_icon);
 
-    let covered = np_t >= 0.92;
-    let mut root = el().key("garden").w_full().h(stage_h).transition(Transition::none());
-    if !covered {
-        root = root.child(aura);
-        if fx::glass_enabled() {
-            root = root.child(kit::snapshot().key("hm-snap"));
-        }
+    let mut root = el().key("garden").w_full().h(stage_h).transition(Transition::none()).child(aura);
+    if fx::glass_enabled() {
+        root = root.child(kit::snapshot().key("hm-snap"));
     }
     root.child(foreground).child(mini_corner)
 }
@@ -1120,7 +1116,6 @@ fn mobile_garden(
     let light = th::light();
     let has_track = cur.is_some();
     let playing = has_track && s.player.playing;
-    let np_t = s.np.t.clamp(0.0, 1.0);
     let page_t = s.page_pop.t.clamp(0.0, 1.0);
     let page_alpha = smooth(page_t / 0.76);
     let stay = page_alpha.clamp(0.0, 1.0);
@@ -1446,7 +1441,11 @@ fn mobile_garden(
                 .child(play_btn)
                 .child(title_pill)
                 .child(like_btn);
-            let triad = if is_cur { recede_el(triad_row, stay, 14.0) } else { triad_row };
+            let triad = if is_cur && stay < 0.999 {
+                triad_row.offset(0.0, (1.0 - stay) * 14.0).scale(0.97 + 0.03 * stay)
+            } else {
+                triad_row
+            };
 
             col()
                 .key(if is_cur { "hm-slide-cur".to_owned() } else { format!("hm-slide-{idx}") })
@@ -1804,13 +1803,9 @@ fn mobile_garden(
         foreground = foreground.child(wave_strip);
     }
 
-    let covered = np_t >= 0.92;
-    let mut root = el().key("garden").w_full().h(stage_h).transition(Transition::none());
-    if !covered {
-        root = root.child(aura);
-        if fx::glass_enabled() {
-            root = root.child(kit::snapshot().key("hm-snap"));
-        }
+    let mut root = el().key("garden").w_full().h(stage_h).transition(Transition::none()).child(aura);
+    if fx::glass_enabled() {
+        root = root.child(kit::snapshot().key("hm-snap"));
     }
     root.child(foreground)
 }

@@ -13,6 +13,27 @@ URL = "https://github.com/anomalyco/rune"
 REV = "ff1cd22d94dcc4efc7e9bbd4af41167fc173825d"
 
 
+def prepare_renderer(rune):
+    src = rune / "crates/rune-render/src"
+    shutil.copyfile(OVERLAY / "android.rs", src / "variant/android.rs")
+    dst = src / "android"
+    dst.mkdir()
+
+    def shader(name):
+        return (OVERLAY / (name + ".wgsl")).read_text(encoding="utf-8") + "\n"
+
+    # Retain Rune's write-only opaque pipeline and full clip decoder for complex shapes.
+    shutil.copyfile(src / "shaders/rect_opaque.wgsl", dst / "opaque.wgsl")
+    inputs = shader("inputs")
+    full = inputs + shader("vertex") + (src / "shaders/clip.wgsl").read_text(encoding="utf-8") + "\n"
+    fast = inputs + shader("fade")
+    for name in ("round", "image", "glyph", "border"):
+        (dst / (name + ".wgsl")).write_text(fast + shader(name), encoding="utf-8")
+    (dst / "flat.wgsl").write_text(inputs + shader("flat"), encoding="utf-8")
+    for name in ("layer", "gradient", "radial", "shadow", "triangle"):
+        (dst / (name + ".wgsl")).write_text(full + shader(name), encoding="utf-8")
+
+
 def stage_glint(app, rune):
     # Keep the original manifest, lock file and shared Cargo checkout untouched.
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
@@ -49,6 +70,7 @@ def main():
         subprocess.run(["git", "-c", "core.autocrlf=false", "checkout", "--detach", REV], cwd=rune, check=True)
         for patch in sorted(OVERLAY.glob("*.patch")):
             subprocess.run(["git", "apply", patch], cwd=rune, check=True)
+        prepare_renderer(rune)
         stage_glint(app, rune)
         subprocess.run(
             ["rune", "android", "build", "--manifest-path", "crates/glint/Cargo.toml",

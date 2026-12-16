@@ -1,0 +1,274 @@
+diff --git a/crates/rune-render/Cargo.toml b/crates/rune-render/Cargo.toml
+index 2e3203f..1c00182 100644
+--- a/crates/rune-render/Cargo.toml
++++ b/crates/rune-render/Cargo.toml
+@@ -79,3 +79,5 @@ naga = { version = "~30.0.1", default-features = false, features = ["msl-out"] }
+ 
+ [lints]
+-workspace = true
+\ No newline at end of file
++workspace = true
++[build-dependencies]
++naga = { version = "~30.0.1", default-features = false, features = ["wgsl-in"] }
+diff --git a/crates/rune-render/build.rs b/crates/rune-render/build.rs
+index 62b050e..9092651 100644
+--- a/crates/rune-render/build.rs
++++ b/crates/rune-render/build.rs
+@@ -289,4 +289,15 @@ fn check_spv(
+ 
+ fn main() {
++    // Reject invalid mobile WGSL before shipping the APK.
++    println!("cargo:rerun-if-changed=src/android");
++    for entry in std::fs::read_dir("src/android").unwrap() {
++        let path = entry.unwrap().path();
++        let source = std::fs::read_to_string(&path).unwrap();
++        let module = naga::front::wgsl::parse_str(&source)
++            .unwrap_or_else(|e| panic!("{} {}", path.display(), e.emit_to_string(&source)));
++        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
++            .validate(&module)
++            .unwrap_or_else(|e| panic!("{} {e:?}", path.display()));
++    }
+     println!("cargo::rerun-if-changed=build.rs");
+     println!("cargo::rerun-if-changed=src/precompiled_check.rs");
+diff --git a/crates/rune-render/src/draw.rs b/crates/rune-render/src/draw.rs
+index 5f2299c..05fa640 100644
+--- a/crates/rune-render/src/draw.rs
++++ b/crates/rune-render/src/draw.rs
+@@ -440,4 +440,12 @@ impl Renderer {
+                             (Some(p), RunPipeline::PinnedImage) => p.get(variant::PINNED_SLOT_IMAGE).and_then(Option::as_ref).unwrap_or(&self.pipeline),
+                             (Some(p), RunPipeline::PinnedImageFast) => p.get(variant::PINNED_SLOT_IMAGE_FAST).and_then(Option::as_ref).unwrap_or(&self.pipeline),
++                            #[cfg(target_os = "android")]
++                            (Some(p), RunPipeline::PinnedFlat) => p.get(variant::PINNED_SLOT_FLAT).and_then(Option::as_ref).unwrap_or(&self.pipeline),
++                            #[cfg(target_os = "android")]
++                            (Some(p), RunPipeline::PinnedBorder) => p.get(variant::PINNED_SLOT_BORDER).and_then(Option::as_ref).unwrap_or(&self.pipeline),
++                            #[cfg(target_os = "android")]
++                            (Some(p), RunPipeline::PinnedGradient) => p.get(variant::PINNED_SLOT_GRADIENT).and_then(Option::as_ref).unwrap_or(&self.pipeline),
++                            #[cfg(target_os = "android")]
++                            (Some(p), RunPipeline::PinnedRadial) => p.get(variant::PINNED_SLOT_RADIAL).and_then(Option::as_ref).unwrap_or(&self.pipeline),
+                             (Some(p), RunPipeline::PinnedTriangle) => p.get(variant::PINNED_SLOT_TRIANGLE).and_then(Option::as_ref).unwrap_or(&self.pipeline),
+                             (Some(_), RunPipeline::General) => &self.pipeline,
+diff --git a/crates/rune-render/src/draw/runs.rs b/crates/rune-render/src/draw/runs.rs
+index 5a2171a..5f6f0c2 100644
+--- a/crates/rune-render/src/draw/runs.rs
++++ b/crates/rune-render/src/draw/runs.rs
+@@ -112,4 +112,12 @@ pub enum RunKind {
+     /// and the contiguous triangle run reaches [`MIN_TRIANGLE_PINNED_RUN`].
+     Triangle,
++    #[cfg(target_os = "android")]
++    Flat,
++    #[cfg(target_os = "android")]
++    Border,
++    #[cfg(target_os = "android")]
++    Gradient,
++    #[cfg(target_os = "android")]
++    Radial,
+     /// Any other known non-glyph `Kind` (never writes `lcd_cov`): uses single-source `self.pipeline`.
+     Other,
+@@ -131,4 +139,12 @@ pub enum RunPipeline {
+     PinnedImageFast,
+     PinnedTriangle,
++    #[cfg(target_os = "android")]
++    PinnedFlat,
++    #[cfg(target_os = "android")]
++    PinnedBorder,
++    #[cfg(target_os = "android")]
++    PinnedGradient,
++    #[cfg(target_os = "android")]
++    PinnedRadial,
+     General,
+     Lcd,
+@@ -144,4 +160,10 @@ const _: () = {
+ };
+ 
++#[cfg(target_os = "android")]
++#[inline]
++fn simple_fade(inst: &Instance) -> bool {
++    inst.fade[2] & 0x8080_8080 == 0 && inst.fade[3] == 0
++}
++
+ /// Whether `inst` is a clamped, premultiplied, linear-filtered sRGB `Kind::Image` with
+ /// non-negative (circular or square) corners, positive finite dimensions, no soft clip fade
+@@ -159,4 +181,11 @@ pub fn is_fast_image(inst: &Instance) -> bool {
+     }
+     let flags = (flags_f + 0.5) as u32;
++    // Android also handles tints, nearest and straight alpha. Leave wide gamut,
++    // inversion, linear textures and repeating images to the full pipeline.
++    #[cfg(target_os = "android")]
++    if !simple_fade(inst) || flags & !(shader_consts::IMAGE_FLAG_OPAQUE | 7) != 0 {
++        return false;
++    }
++    #[cfg(not(target_os = "android"))]
+     if (flags & !shader_consts::IMAGE_FLAG_OPAQUE) != shader_consts::IMAGE_FLAG_PREMULTIPLIED {
+         return false;
+@@ -165,4 +194,5 @@ pub fn is_fast_image(inst: &Instance) -> bool {
+         return false;
+     }
++    #[cfg(not(target_os = "android"))]
+     if inst.fade[0] != 0 || inst.fade[1] != 0 || inst.fade[2] != 0 {
+         return false;
+@@ -177,5 +207,5 @@ pub fn is_fast_image(inst: &Instance) -> bool {
+         return false;
+     }
+-    if !inst.radii.iter().all(|&r| r.is_finite() && r >= 0.0) {
++    if !inst.radii.iter().all(|&r| r.is_finite() && (cfg!(target_os = "android") || r >= 0.0)) {
+         return false;
+     }
+@@ -306,4 +336,6 @@ impl RunKind {
+     #[inline]
+     pub const fn is_rect(self) -> bool {
++        #[cfg(target_os = "android")]
++        if matches!(self, Self::Flat | Self::Border) { return true; }
+         matches!(
+             self,
+@@ -338,4 +370,18 @@ impl RunKind {
+         match instance.kind() {
+             Some(Kind::Rect) => {
++                #[cfg(target_os = "android")]
++                if simple_fade(instance) && instance.radii.iter().all(|r| r.is_finite())
++                    && !(instance.uv[2] == 0.0 && instance.uv[3] < 0.0)
++                {
++                    if instance.params[0] > 0.0 {
++                        return Self::Border;
++                    }
++                    if instance.params[0] == 0.0 && !is_opaque_flat_rect(instance) {
++                        if instance.fade == [0; 4] && instance.radii == [0.0; 4] {
++                            return Self::Flat;
++                        }
++                        return if is_large_tile(instance) { Self::RectFastLarge } else { Self::RectFast };
++                    }
++                }
+                 let large = is_large_tile(instance);
+                 if !is_fast_rect(instance) {
+@@ -363,4 +409,12 @@ impl RunKind {
+                     Self::OutlineGlyph
+                 } else {
++                    // The single-tap atlas shader cannot filter rotated or scaled
++                    // text, write coverage masks, or decode stop-based fades.
++                    #[cfg(target_os = "android")]
++                    if !simple_fade(instance) || instance.params[0] != 0.0
++                        || instance.uv[2] != 0.0 || !(instance.params[3] >= 0.0)
++                    {
++                        return Self::OutlineGlyph;
++                    }
+                     Self::AtlasGlyph
+                 }
+@@ -373,12 +427,16 @@ impl RunKind {
+             },
+             Some(Kind::Triangle) => Self::Triangle,
++            #[cfg(target_os = "android")]
++            Some(Kind::Gradient) => Self::Gradient,
++            #[cfg(target_os = "android")]
++            Some(Kind::Radial) => Self::Radial,
++            #[cfg(not(target_os = "android"))]
++            Some(Kind::Gradient | Kind::Radial) => Self::Other,
+             Some(
+                 Kind::Inset
+-                | Kind::Gradient
+                 | Kind::Segment
+                 | Kind::Layer
+                 | Kind::LayerEnd
+                 | Kind::Dashed
+-                | Kind::Radial
+                 | Kind::Effect
+                 | Kind::BackdropBlur,
+@@ -434,4 +492,12 @@ impl RunKind {
+             Self::Image | Self::ImageLarge => if pinned[variant::PINNED_SLOT_IMAGE] { RunPipeline::PinnedImage } else { RunPipeline::General },
+             Self::Triangle => if pinned[variant::PINNED_SLOT_TRIANGLE] { RunPipeline::PinnedTriangle } else { RunPipeline::General },
++            #[cfg(target_os = "android")]
++            Self::Flat => if pinned[variant::PINNED_SLOT_FLAT] { RunPipeline::PinnedFlat } else { RunPipeline::General },
++            #[cfg(target_os = "android")]
++            Self::Border => if pinned[variant::PINNED_SLOT_BORDER] { RunPipeline::PinnedBorder } else { RunPipeline::General },
++            #[cfg(target_os = "android")]
++            Self::Gradient => if pinned[variant::PINNED_SLOT_GRADIENT] { RunPipeline::PinnedGradient } else { RunPipeline::General },
++            #[cfg(target_os = "android")]
++            Self::Radial => if pinned[variant::PINNED_SLOT_RADIAL] { RunPipeline::PinnedRadial } else { RunPipeline::General },
+             Self::Other => RunPipeline::General,
+             Self::Unknown => fallback_pipeline(lcd_pass),
+@@ -716,5 +782,5 @@ pub fn emit_span_draws(
+         return false;
+     };
+-    if force_split {
++    if force_split || cfg!(target_os = "android") {
+         for (run, slot) in pipeline_runs(kinds, span, ready, lcd_pass) { emit(run, slot); }
+         return true;
+diff --git a/crates/rune-render/src/draw/runs/hoist.rs b/crates/rune-render/src/draw/runs/hoist.rs
+index 13af2f6..34010d7 100644
+--- a/crates/rune-render/src/draw/runs/hoist.rs
++++ b/crates/rune-render/src/draw/runs/hoist.rs
+@@ -75,4 +75,6 @@ impl HoistKey {
+                 }
+             }
++            #[cfg(target_os = "android")]
++            RunPipeline::PinnedFlat | RunPipeline::PinnedBorder | RunPipeline::PinnedGradient | RunPipeline::PinnedRadial => None,
+             RunPipeline::PinnedShadow
+             | RunPipeline::PinnedImage
+@@ -183,4 +185,6 @@ const fn hoist_group(kind: RunKind) -> Option<u8> {
+         RunKind::LcdGlyph => Some(5),
+         RunKind::LcdOutlineGlyph => Some(6),
++        #[cfg(target_os = "android")]
++        RunKind::Flat | RunKind::Border | RunKind::Gradient | RunKind::Radial => None,
+         RunKind::Shadow
+         | RunKind::FastImage
+diff --git a/crates/rune-render/src/pose/encode.rs b/crates/rune-render/src/pose/encode.rs
+index cc3d1aa..978e45d 100644
+--- a/crates/rune-render/src/pose/encode.rs
++++ b/crates/rune-render/src/pose/encode.rs
+@@ -456,4 +456,12 @@ impl Renderer {
+                             .and_then(Option::as_ref)
+                             .unwrap_or(&self.pipeline),
++                        #[cfg(target_os = "android")]
++                        (Some(p), RunPipeline::PinnedFlat) => p.get(variant::PINNED_SLOT_FLAT).and_then(Option::as_ref).unwrap_or(&self.pipeline),
++                        #[cfg(target_os = "android")]
++                        (Some(p), RunPipeline::PinnedBorder) => p.get(variant::PINNED_SLOT_BORDER).and_then(Option::as_ref).unwrap_or(&self.pipeline),
++                        #[cfg(target_os = "android")]
++                        (Some(p), RunPipeline::PinnedGradient) => p.get(variant::PINNED_SLOT_GRADIENT).and_then(Option::as_ref).unwrap_or(&self.pipeline),
++                        #[cfg(target_os = "android")]
++                        (Some(p), RunPipeline::PinnedRadial) => p.get(variant::PINNED_SLOT_RADIAL).and_then(Option::as_ref).unwrap_or(&self.pipeline),
+                         (Some(p), RunPipeline::PinnedTriangle) => p
+                             .get(variant::PINNED_SLOT_TRIANGLE)
+diff --git a/crates/rune-render/src/variant.rs b/crates/rune-render/src/variant.rs
+index 90a4480..b784c98 100644
+--- a/crates/rune-render/src/variant.rs
++++ b/crates/rune-render/src/variant.rs
+@@ -79,6 +79,14 @@ pub const PINNED: [u32; 3] = [Kind::Rect.as_u32(), Kind::Shadow.as_u32(), Kind::
+ /// 4=ImageFast, 5=GlyphAtlas (outline-free Classic), 6=Layer (outline-free Classic composite),
+ /// 7=Triangle (Windfoil DX12), 8=RectOpaque (write-only `blend: None`), 9=RectFast (blended
+-/// plain/circular-rounded rect).
+-pub const PINNED_SLOTS: usize = 10;
++/// plain/circular-rounded rect). Android also has flat, border, gradient and radial slots.
++pub const PINNED_SLOTS: usize = if cfg!(target_os = "android") { 14 } else { 10 };
++#[cfg(target_os = "android")]
++pub const PINNED_SLOT_FLAT: usize = 10;
++#[cfg(target_os = "android")]
++pub const PINNED_SLOT_BORDER: usize = 11;
++#[cfg(target_os = "android")]
++pub const PINNED_SLOT_GRADIENT: usize = 12;
++#[cfg(target_os = "android")]
++pub const PINNED_SLOT_RADIAL: usize = 13;
+ pub const PINNED_SLOT_RECT: usize = 0;
+ pub const PINNED_SLOT_SHADOW: usize = 1;
+diff --git a/crates/rune-render/src/variant/pinned.rs b/crates/rune-render/src/variant/pinned.rs
+index 5f88ec3..507973f 100644
+--- a/crates/rune-render/src/variant/pinned.rs
++++ b/crates/rune-render/src/variant/pinned.rs
+@@ -277,4 +277,8 @@ pub fn compile_slots<T>(
+ }
+ 
++#[cfg(target_os = "android")]
++#[path = "android.rs"]
++mod android;
++
+ impl Renderer {
+     /// Spawns background compilation of per-kind pinned pipelines (shipped DXBC on Windows;
+@@ -289,4 +293,11 @@ impl Renderer {
+         self.pinned = None;
+         self.pinned_building.cancel_active();
++        // Classic and Windfoil share the inputs used by these outline-free shaders.
++        // Keep driver compilation on the render thread on Android (including Mali).
++        #[cfg(target_os = "android")]
++        if self.vertex_entry == "vs" {
++            self.pinned = Some(self.android_pipelines(device));
++            return;
++        }
+         // Defer background 10-PSO compilation during Frame 1's `prepare()` so the worker never
+         // contends on `wgpu::Device`'s compiler mutex while Frame 1 is encoding/submitting.

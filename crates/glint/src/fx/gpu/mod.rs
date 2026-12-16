@@ -109,6 +109,8 @@ pub struct Gpu {
     live: Option<(wgpu::Texture, wgpu::TextureView)>,
     live_data: [u16; 44],
     live_valid: bool,
+    /// Half-resolution density and sheen of the Home wave.
+    wave_material: Option<([u32; 2], wgpu::TextureView)>,
     /// The playing track's waveform for the seek line (`fs_bars`): two rows, four values per texel.
     wave: Option<(wgpu::Texture, wgpu::TextureView)>,
     /// What each uniform slot of this frame holds (for `upload_in_layer`).
@@ -227,6 +229,7 @@ impl Gpu {
             live: None,
             live_data: [0; 44],
             live_valid: false,
+            wave_material: None,
             wave: None,
             shadow: Vec::new(),
             shadow_bytes: Vec::new(),
@@ -420,12 +423,13 @@ impl Gpu {
                 let live = self.live.as_ref().map_or(&self.dummy, |h| &h.1);
                 (cur, live)
             }
+            Pipe::WaveBlit => (self.wave_material.as_ref().map_or(&self.dummy, |(_, view)| view), &self.dummy),
             Pipe::Bars => (&self.dummy, self.wave.as_ref().map_or(&self.dummy, |h| &h.1)),
             Pipe::Glass | Pipe::Veil => {
                 let level = b.pyr.and_then(|d| self.pyrs.get(&(d[0], d[1], b.tag))).map_or(&self.dummy, |p| &p.full);
                 (b.bd.unwrap_or(&self.dummy), level)
             }
-            Pipe::Wave | Pipe::Field | Pipe::Morph | Pipe::Mood | Pipe::Ribbon | Pipe::Butterfly | Pipe::Ripple | Pipe::Down0 | Pipe::Down => (&self.dummy, &self.dummy),
+            Pipe::Wave | Pipe::WaveHalf | Pipe::Field | Pipe::Morph | Pipe::Mood | Pipe::Ribbon | Pipe::Butterfly | Pipe::Ripple | Pipe::Down0 | Pipe::Down => (&self.dummy, &self.dummy),
         };
         let bind_idx = if let Some(idx) = self.binds.iter().position(|(a, c, _, _)| a == bd && c == pyr) {
             self.binds[idx].3 = self.frame;

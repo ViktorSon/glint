@@ -17,6 +17,8 @@ pub enum Pipe {
     Stage,
     /// Stage Home 3D-texture fluid wave (`fs_wave_stage`).
     Wave,
+    WaveHalf,
+    WaveBlit,
     /// Mood pebbles and pictures (`fs_mood`).
     Mood,
     /// A wave card's ribbons (`fs_ribbon`).
@@ -39,6 +41,8 @@ impl Pipe {
             Pipe::Morph => "fs_morph",
             Pipe::Bars => "fs_bars",
             Pipe::Wave => "fs_wave_stage",
+            Pipe::WaveHalf => "fs_wave_half",
+            Pipe::WaveBlit => "fs_wave_blit",
             Pipe::Mood => "fs_mood",
             Pipe::Ribbon => "fs_ribbon",
             Pipe::Butterfly => "fs_butterfly",
@@ -54,19 +58,23 @@ impl Pipe {
     }
 
     fn module_key(self) -> Pipe {
-        if self.is_down() { Pipe::Down0 } else { self }
+        match self {
+            Pipe::Down => Pipe::Down0,
+            Pipe::WaveHalf | Pipe::WaveBlit => Pipe::Wave,
+            _ => self,
+        }
     }
 
     /// Pipelines that copy instead of blending over the frame.
     fn opaque(self) -> bool {
-        matches!(self, Pipe::Down0 | Pipe::Down)
+        matches!(self, Pipe::Down0 | Pipe::Down | Pipe::WaveHalf)
     }
 }
 
 /// The format of RUNE's layers, and the slots that can be drawn into one (all but the ones that
 /// read the frame behind them).
 const LAYER: wgpu::TextureFormat = HDR;
-const LAYER_PIPES: [Pipe; 10] = [Pipe::Field, Pipe::Glass, Pipe::Morph, Pipe::Bars, Pipe::Wave, Pipe::Mood, Pipe::Ribbon, Pipe::Butterfly, Pipe::Stage, Pipe::Ripple];
+const LAYER_PIPES: [Pipe; 11] = [Pipe::Field, Pipe::Glass, Pipe::Morph, Pipe::Bars, Pipe::Wave, Pipe::WaveBlit, Pipe::Mood, Pipe::Ribbon, Pipe::Butterfly, Pipe::Stage, Pipe::Ripple];
 
 fn shader_source(pipe: Pipe) -> String {
     const COMMON: &str = include_str!("../../shaders/common.wgsl");
@@ -83,7 +91,7 @@ fn shader_source(pipe: Pipe) -> String {
         Pipe::Veil => include_str!("../../shaders/veil.wgsl"),
         Pipe::Morph => include_str!("../../shaders/morph.wgsl"),
         Pipe::Bars => include_str!("../../shaders/bars.wgsl"),
-        Pipe::Wave => include_str!("../../shaders/wave_stage.wgsl"),
+        Pipe::Wave | Pipe::WaveHalf | Pipe::WaveBlit => include_str!("../../shaders/wave_stage.wgsl"),
         Pipe::Mood => include_str!("../../shaders/mood.wgsl"),
         Pipe::Ribbon => include_str!("../../shaders/ribbon.wgsl"),
         Pipe::Butterfly => include_str!("../../shaders/butterfly.wgsl"),
@@ -100,7 +108,7 @@ fn shader_source(pipe: Pipe) -> String {
         src.push_str(NOISE);
         src.push('\n');
     }
-    if matches!(pipe, Pipe::Wave | Pipe::Mood | Pipe::Ribbon | Pipe::Butterfly | Pipe::Stage) {
+    if matches!(pipe.module_key(), Pipe::Wave | Pipe::Mood | Pipe::Ribbon | Pipe::Butterfly | Pipe::Stage) {
         src.push_str(SHAPE_HELPERS);
         src.push('\n');
     }
@@ -145,10 +153,13 @@ impl Gpu {
         };
         let mut need_down = false;
         for &p in wanted {
+            if cfg!(target_os = "android") && matches!(p, Pipe::Glass | Pipe::Veil) {
+                continue;
+            }
             if matches!(p, Pipe::Glass | Pipe::Veil) {
                 need_down = true;
             }
-            let target = if p.is_down() { PYR_FMT } else { format };
+            let target = if p.is_down() || p == Pipe::WaveHalf { PYR_FMT } else { format };
             push_one(target, p);
             // Pre-build the offscreen-layer (`Rgba16Float`) variant alongside pipes that can appear
             // inside animated transitions (e.g. Queue's playing marker or Now Playing controls) so
@@ -272,7 +283,11 @@ impl Gpu {
     }
 
     pub fn wave_ready(&self, format: wgpu::TextureFormat) -> bool {
-        self.pipes.contains_key(&(format, Pipe::Wave))
+        if cfg!(target_os = "android") {
+            self.pipes.contains_key(&(PYR_FMT, Pipe::WaveHalf)) && self.pipes.contains_key(&(format, Pipe::WaveBlit))
+        } else {
+            self.pipes.contains_key(&(format, Pipe::Wave))
+        }
     }
 
     pub fn stage_ready(&self, format: wgpu::TextureFormat) -> bool {

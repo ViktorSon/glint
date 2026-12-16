@@ -48,6 +48,7 @@ Fixed:
 - Fixed frame rate dropping to 30 fps during active animations by raising the unfocused and ambient frame cap to 90 fps.
 - Fixed "Add to playlist" truncating in track menus by accounting for trailing chevron icons when measuring menu width.
 - Fixed horizontal tab switchers overflowing off-screen on narrow mobile viewports by adding scrollable tab strips with edge fades.
+- Android lists keep moving after a light flick. Short swipes on the Home wave carousel no longer throw it several cards ahead.
 - Fixed the mobile Sleep Timer failing to scroll and removed nested container boxes inside mobile sheets and quality pickers.
 - Fixed the Dynamic Island download badge overlapping the title on the mobile Downloads page.
 - Fixed neighbor track controls on the mobile Home carousel losing their glass styling while scrolling.

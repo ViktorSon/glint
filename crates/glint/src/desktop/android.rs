@@ -25,10 +25,10 @@ pub(crate) fn register_engine(engine: Engine) -> Arc<Engine> {
 
 type CommandSink = Arc<dyn Fn(Command) + Send + Sync>;
 
-static SINK: OnceLock<std::sync::Mutex<Option<CommandSink>>> = OnceLock::new();
+static SINK: OnceLock<Mutex<Option<CommandSink>>> = OnceLock::new();
 
-fn sink_cell() -> &'static std::sync::Mutex<Option<CommandSink>> {
-    SINK.get_or_init(|| std::sync::Mutex::new(None))
+fn sink_cell() -> &'static Mutex<Option<CommandSink>> {
+    SINK.get_or_init(|| Mutex::new(None))
 }
 
 fn dispatch(cmd: Command) {

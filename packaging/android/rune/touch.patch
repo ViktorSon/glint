@@ -1,0 +1,155 @@
+diff --git a/crates/rune/src/runtime/input/pointer/velocity.rs b/crates/rune/src/runtime/input/pointer/velocity.rs
+index 556a920..55d7cfb 100644
+--- a/crates/rune/src/runtime/input/pointer/velocity.rs
++++ b/crates/rune/src/runtime/input/pointer/velocity.rs
+@@ -64,6 +64,11 @@ impl DragVelocity {
+         }
+         let (step_x, step_y) = (dx - self.last.0, dy - self.last.1);
+-        self.x.record(at, step_x, dx);
+-        self.y.record(at, step_y, dy);
++        if self.external_clock {
++            self.x.record_touch(at, step_x, dx);
++            self.y.record_touch(at, step_y, dy);
++        } else {
++            self.x.record(at, step_x, dx);
++            self.y.record(at, step_y, dy);
++        }
+         self.last = (dx, dy);
+         if at >= self.sync.0 {
+@@ -79,5 +84,9 @@ impl DragVelocity {
+             return [0.0, 0.0];
+         }
+-        [self.x.release_velocity(now), self.y.release_velocity(now)]
++        if self.external_clock {
++            [self.x.touch_velocity(now), self.y.touch_velocity(now)]
++        } else {
++            [self.x.release_velocity(now), self.y.release_velocity(now)]
++        }
+     }
+ }
+diff --git a/crates/rune/src/runtime/input/touch_machine.rs b/crates/rune/src/runtime/input/touch_machine.rs
+index b030a23..4f5f5c0 100644
+--- a/crates/rune/src/runtime/input/touch_machine.rs
++++ b/crates/rune/src/runtime/input/touch_machine.rs
+@@ -31,11 +31,9 @@ pub(super) const MIN_SPAN: f32 = 16.0;
+ /// Angular turn (degrees) before two-finger rotation emits `Began` (subtracted on activation).
+ pub(super) const ROTATE_SLOP_DEG: f32 = 8.0;
+-/// Minimum finger release velocity (pt/s) required to launch momentum coasting on touch lift,
+-/// matching iOS `UIScrollView`'s ~250 pt/s deliberate-fling floor so slow positioning drags stop
+-/// cleanly where the finger lifts.
+-pub(in crate::runtime) const TOUCH_MIN_FLING_VEL: f32 = 250.0;
++/// Android accepts lighter flicks. Only deliberate swipes can chain momentum.
++pub(in crate::runtime) const TOUCH_MIN_FLING_VEL: f32 = if cfg!(target_os = "android") { 50.0 } else { 250.0 };
+ /// Minimum deliberate fling velocity (pt/s) needed to chain momentum from a caught coasting
+ /// viewport onto a subsequent same-direction fling. Slow drags stay unboosted.
+-pub(super) const FLING_BOOST_MIN_VEL: f32 = TOUCH_MIN_FLING_VEL;
++pub(super) const FLING_BOOST_MIN_VEL: f32 = 250.0;
+ /// Maximum elapsed time (seconds) from catching a coasting viewport to lifting the finger for
+ /// sequential fling momentum chaining to apply.
+@@ -44,5 +42,5 @@ pub(super) const FLING_BOOST_WINDOW_SECS: f64 = 0.45;
+ pub(super) const FLING_BOOST_FACTOR: f32 = 0.5;
+ /// Maximum fling velocity (pt/s), matching `TouchEffect::Fling` and `VelocityTrack`.
+-pub(super) const MAX_FLING_VELOCITY: f32 = 8000.0;
++pub(super) const MAX_FLING_VELOCITY: f32 = if cfg!(target_os = "android") { 4200.0 } else { 8000.0 };
+ 
+ /// Momentum carried from a `Mode::Caught` touch into a same-viewport, same-axis `Mode::Pan` so
+@@ -675,5 +673,5 @@ fn step_single_move(
+         f.vel = crate::runtime::scroll_trackpad::VelocityTrack::new(prev_at, prev_along);
+     }
+-    f.vel.record(time, along - prev_along, along);
++    f.vel.record_touch(time, along - prev_along, along);
+     if time >= f.at { f.at = time; }
+     match f.mode {
+@@ -728,11 +726,23 @@ fn step_single_end(
+     let mut effects = Effects::none();
+     effects.push(TouchEffect::CancelHold);
++    let mut history = f.vel;
++    if cfg!(target_os = "android") && !cancelled && matches!(f.mode, Mode::Pan { .. }) {
++        // ACTION_UP may carry motion that never appeared in a MOVE event.
++        let (delta, travel) = if f.mode.horizontal() {
++            (pos.0 - f.pos.0, pos.0 - f.origin.0)
++        } else {
++            (pos.1 - f.pos.1, pos.1 - f.origin.1)
++        };
++        if delta != 0.0 {
++            history.record_touch(time, delta, travel);
++        }
++    }
+     let velocity = match f.mode {
+         Mode::Pan { origin: PanOrigin::Caught(boost), .. } if !cancelled => {
+-            let release = clamp_touch_fling_velocity(f.vel.release_velocity(time));
++            let release = clamp_touch_fling_velocity(history.touch_velocity(time));
+             apply_fling_boost(release, boost, time)
+         }
+         Mode::Pan { origin: PanOrigin::Pressed, .. } if !cancelled => {
+-            clamp_touch_fling_velocity(f.vel.release_velocity(time))
++            clamp_touch_fling_velocity(history.touch_velocity(time))
+         }
+         _ => 0.0,
+diff --git a/crates/rune/src/runtime/scroll/touch.rs b/crates/rune/src/runtime/scroll/touch.rs
+index 1b0c9e4..b415e83 100644
+--- a/crates/rune/src/runtime/scroll/touch.rs
++++ b/crates/rune/src/runtime/scroll/touch.rs
+@@ -620,6 +620,7 @@ impl RuntimeCore {
+                             crate::ScrollSource::None
+                         } else {
+-                            let decay = (-SCROLL_DECAY * dt).exp();
+-                            let next = *offset + f64::from(v * (1.0 - decay) / SCROLL_DECAY);
++                            let rate = if cfg!(target_os = "android") && touch_origin { 3.2 } else { SCROLL_DECAY };
++                            let decay = (-rate * dt).exp();
++                            let next = *offset + f64::from(v * (1.0 - decay) / rate);
+                             if !allow_rubber && (next < 0.0 || next > max) {
+                                 *offset = next.clamp(0.0, max);
+diff --git a/crates/rune/src/runtime/scroll/trackpad.rs b/crates/rune/src/runtime/scroll/trackpad.rs
+index 42159ef..0821aec 100644
+--- a/crates/rune/src/runtime/scroll/trackpad.rs
++++ b/crates/rune/src/runtime/scroll/trackpad.rs
+@@ -131,4 +131,25 @@ impl VelocityTrack {
+     }
+ 
++    /// Android supplies hardware timestamps even when several moves arrive together.
++    /// Keep a single position per 4 ms bucket without shifting its time anchor.
++    pub(in crate::runtime) fn record_touch(&mut self, at: f64, delta: f32, pos: f32) {
++        let mut sample = at;
++        if cfg!(target_os = "android") && self.len > 0 {
++            let last = self.t[self.back_idx(0)];
++            if (0.0..0.004).contains(&(at - last)) {
++                sample = last;
++            }
++        }
++        self.record(sample, delta, pos);
++    }
++
++    pub(in crate::runtime) fn touch_velocity(&self, now: f64) -> f32 {
++        if cfg!(target_os = "android") {
++            self.estimate(now, 0.100, 0.010 - TIME_EPS).clamp(-4200.0, 4200.0)
++        } else {
++            self.release_velocity(now)
++        }
++    }
++
+     /// Records a movement of `delta` arriving at `at` reaching cumulative `pos`.
+     /// Non-finite and out-of-order samples are ignored without corrupting retained history.
+@@ -189,4 +210,8 @@ impl VelocityTrack {
+     /// measurable time span.
+     pub(in crate::runtime) fn release_velocity(&self, now: f64) -> f32 {
++        self.estimate(now, VELOCITY_WINDOW, MIN_TIME_SPAN)
++    }
++
++    fn estimate(&self, now: f64, window: f64, min_span: f64) -> f32 {
+         if !now.is_finite() || self.len < 2 {
+             return 0.0;
+@@ -199,5 +224,5 @@ impl VelocityTrack {
+         let len = self.len as usize;
+         let mut count = 1usize;
+-        while count < len && t_last - self.t[self.back_idx(count)] <= VELOCITY_WINDOW {
++        while count < len && t_last - self.t[self.back_idx(count)] <= window {
+             count += 1;
+         }
+@@ -211,5 +236,5 @@ impl VelocityTrack {
+         }
+         let span = t_last - self.t[self.back_idx(count - 1)];
+-        if !span.is_finite() || span <= MIN_TIME_SPAN {
++        if !span.is_finite() || span <= min_span {
+             return 0.0;
+         }

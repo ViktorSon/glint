@@ -46,6 +46,7 @@ Fixed:
 - Fixed missing left padding on highlighted active track covers in mobile lists.
 - Fixed the Downloaded Tracks section missing at the bottom of the mobile Collection overview when no tracks are downloaded yet.
 - Fixed a purple background flash when reopening the main window from the floating mini-player or tray by resetting GPU state cleanly and showing the launch screen while shaders warm up.
+- Android draws My Wave at half resolution and uses solid panels in place of live blur to reduce GPU work while scrolling.
 - Fixed frame rate dropping to 30 fps during active animations by raising the unfocused and ambient frame cap to 90 fps.
 - Fixed "Add to playlist" truncating in track menus by accounting for trailing chevron icons when measuring menu width.
 - Fixed horizontal tab switchers overflowing off-screen on narrow mobile viewports by adding scrollable tab strips with edge fades.

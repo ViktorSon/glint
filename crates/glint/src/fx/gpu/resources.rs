@@ -57,6 +57,41 @@ pub(super) struct Pyr {
 }
 
 impl Gpu {
+    /// Shade only the expensive fluid field at half resolution. The final pass still
+    /// computes the clip, edge fade, print pattern and dithering at screen resolution.
+    pub fn render_wave(&mut self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, size: [u32; 2], slot: usize) {
+        let dims = size.map(|n| n.div_ceil(2).max(1));
+        if self.wave_material.as_ref().is_none_or(|(old, _)| *old != dims) {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Home wave"),
+                size: wgpu::Extent3d { width: dims[0], height: dims[1], depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: PYR_FMT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            self.wave_material = Some((dims, tex.create_view(&Default::default())));
+        }
+        let Some((_, view)) = &self.wave_material else { return };
+        let target = view.clone();
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Home wave"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        self.draw(device, &mut pass, PYR_FMT, Pipe::WaveHalf, slot, super::Binds::default());
+    }
+
     fn make_pyr(&self, device: &wgpu::Device, region: &Region) -> Pyr {
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("blur pyramid"),

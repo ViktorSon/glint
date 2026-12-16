@@ -171,7 +171,11 @@ impl Gfx {
                 if !wave_up {
                     // Prioritize compiling ONLY the Home wave shader on startup so it appears
                     // within ~0.5 s without competing with secondary pipelines for compiler locks.
-                    gpu.ensure_pipe(device, f.format, Pipe::Wave);
+                    if cfg!(target_os = "android") {
+                        gpu.ensure_pipes(device, f.format, &[Pipe::WaveHalf, Pipe::WaveBlit]);
+                    } else {
+                        gpu.ensure_pipe(device, f.format, Pipe::Wave);
+                    }
                 } else if st.settings.butterflies {
                     gpu.ensure_pipes(device, f.format, &[Pipe::Field, Pipe::Butterfly]);
                 } else {
@@ -227,6 +231,16 @@ impl Gfx {
         let cover_rect = if st.np_open || st.np.t > 0.001 { find_cover_rect(&f.rt.instances, &f.rt.marks) } else { None };
         let ctx = FrameCtx { device, queue, st, pass_size, srgb, dt, t, reduced, playing_level, song_live, flow, cover_mix, canvas, ink, accent, bars_were_up, cover_rect };
         let summary = self.prepare_slots(&mut gpu, &f.rt.instances, &f.rt.marks, &ctx);
+        // Only one wave shares the intermediate texture. During overlapping transitions
+        // any additional wave keeps the direct path.
+        let mut wave_slot = None;
+        if cfg!(target_os = "android")
+            && let Some((_, job)) = self.jobs.iter_mut().find(|(_, j)| j.pipe == Pipe::Wave)
+        {
+            gpu.ensure_pipes(device, f.format, &[Pipe::WaveHalf, Pipe::WaveBlit]);
+            wave_slot = Some(job.u);
+            job.pipe = Pipe::WaveBlit;
+        }
         for (_, job) in &self.jobs {
             gpu.ensure_pipe(device, f.format, job.pipe);
         }
@@ -325,6 +339,9 @@ impl Gfx {
         gpu.ensure_uniform_capacity(device, gpu.used() + 16);
         if let Some((buf, bytes)) = gpu.uniform_upload() {
             f.write_buffer(buf, 0, bytes);
+        }
+        if let Some(slot) = wave_slot {
+            gpu.render_wave(device, f.encoder, pass_size, slot);
         }
         f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, size);
         let jobs = &self.jobs;

@@ -62,7 +62,8 @@ const OFF_FPS: u16 = 1 << 8;
 fn off_mask() -> u16 {
     static MASK: OnceLock<u16> = OnceLock::new();
     *MASK.get_or_init(|| {
-        let mut m = 0u16;
+        // Use the existing solid panes and let the splash skip the blur warm-up.
+        let mut m = if cfg!(target_os = "android") { OFF_GLASS | OFF_VEIL | OFF_SNAP } else { 0 };
         if let Ok(val) = std::env::var("GLINT_FXOFF") {
             for part in val.split(',') {
                 match part.trim() {
@@ -173,7 +174,7 @@ pub fn glass_ready() -> bool {
 /// True whenever the GPU glass pipeline is ready. Keeps live backdrop blur active during window
 /// moves and resizes so glass surfaces never drop blur or flash flat white borders.
 pub fn glass_enabled() -> bool {
-    glass_ready()
+    off_mask() & OFF_GLASS == 0 && glass_ready()
 }
 
 pub fn wave_ready() -> bool {

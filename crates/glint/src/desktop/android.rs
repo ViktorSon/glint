@@ -4,11 +4,24 @@
 
 use std::ffi::{CString, c_void};
 use std::os::raw::c_char;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use ym_api::Track;
+use ym_audio::Engine;
 
 use super::{Command, Status};
+
+// A suspended RuneView defers app updates until the next frame. Route changes
+// and headset pauses must reach the audio thread even with the screen locked.
+static ENGINE: Mutex<Weak<Engine>> = Mutex::new(Weak::new());
+
+pub(crate) fn register_engine(engine: Engine) -> Arc<Engine> {
+    let engine = Arc::new(engine);
+    if let Ok(mut slot) = ENGINE.lock() {
+        *slot = Arc::downgrade(&engine);
+    }
+    engine
+}
 
 type CommandSink = Arc<dyn Fn(Command) + Send + Sync>;
 
@@ -25,8 +38,7 @@ fn dispatch(cmd: Command) {
     }
 }
 
-/// JNI entry point invoked by `GlintMediaService` when the user taps Play, Pause, Next, Previous,
-/// Stop, or drags the lockscreen scrubber.
+/// JNI entry point for media commands, audio focus and output device changes.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_orphytype_glint_GlintMediaService_nativeOnCommand(
     _env: *mut c_void,
@@ -34,6 +46,14 @@ pub extern "system" fn Java_io_github_orphytype_glint_GlintMediaService_nativeOn
     code: i32,
     arg: i64,
 ) {
+    if let Some(engine) = ENGINE.lock().ok().and_then(|slot| slot.upgrade()) {
+        match code {
+            1 => engine.play(),
+            2 | 6 => engine.pause(),
+            8 => engine.refresh_output(),
+            _ => {}
+        }
+    }
     let cmd = match code {
         1 => Command::Play,
         2 => Command::Pause,

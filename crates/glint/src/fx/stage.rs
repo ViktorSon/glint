@@ -278,6 +278,8 @@ impl Gfx {
                 u.bounds[2] = u.bounds[2].min(i.rect[0] + i.rect[2] * 0.805);
             }
             u.p0 = [yaw.cos(), yaw.sin(), tilt.cos(), tilt.sin()];
+            // Preserve window size for the blit even inside a translated RUNE layer.
+            u.radii = [ctx.pass_size[0] as f32, ctx.pass_size[1] as f32, 0.0, 0.0];
             u.p1 = drift;
             u.p2 = shape;
             u.ink = [fan0.cos(), fan0.sin(), fan1.cos(), fan1.sin()];

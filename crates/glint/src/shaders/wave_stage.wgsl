@@ -111,9 +111,35 @@ fn wave_print_stage(print: i32, col: vec3<f32>, p: vec2<f32>, k: f32, size: f32,
     return mix(paper, dots, m);
 }
 
+fn wave_field(p: vec2<f32>) -> vec2<f32> {
+    let size = max(u.rect.zw, vec2<f32>(1.0));
+    let focal = u.rect.xy + u.region.xy * size;
+    let ref_h = max(min(size.y, max(size.x * 0.85, 420.0)), 1.0);
+    let ref_size = vec2<f32>(ref_h * WAVE_REF_ASPECT, ref_h);
+    let zoom = max(u.region.w, 0.35);
+    let uv = (p - focal) / (ref_size * zoom) + vec2<f32>(0.505, 0.376);
+
+    return wave_material(uv, u.p0, u.p1, u.p2, u.ink);
+}
+
+@fragment
+fn fs_wave_half(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let p = frag.xy * u.view.xy / ceil(u.view.xy * 0.5);
+    return vec4<f32>(wave_field(p), 0.0, 1.0);
+}
+
+@fragment
+fn fs_wave_blit(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let uv = (frag.xy + u.misc.xy) / u.radii.xy;
+    return wave_color(frag.xy, textureSampleLevel(bd, smp, uv, 0.0).rg);
+}
+
 @fragment
 fn fs_wave_stage(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    let p = frag.xy;
+    return wave_color(frag.xy, wave_field(frag.xy));
+}
+
+fn wave_color(p: vec2<f32>, m_raw: vec2<f32>) -> vec4<f32> {
     let size = max(u.rect.zw, vec2<f32>(1.0));
     let suv = (p - u.rect.xy) / size;
     let portrait = size.y > size.x;
@@ -126,13 +152,6 @@ fn fs_wave_stage(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let k = max(u.misc.w, 1.0);
     let light = u.view.w > 0.5;
     let focal = u.rect.xy + u.region.xy * size;
-    let ref_h = max(min(size.y, max(size.x * 0.85, 420.0)), 1.0);
-    let ref_size = vec2<f32>(ref_h * WAVE_REF_ASPECT, ref_h);
-    let zoom = max(u.region.w, 0.35);
-    let uv = (p - focal) / (ref_size * zoom) + vec2<f32>(0.505, 0.376);
-
-    let m_raw = wave_material(uv, u.p0, u.p1, u.p2, u.ink);
-
     // On portrait smartphones, dissolve radially around the cover center so there is no
     // straight vertical right wall or vertical color strip running down to the bottom.
     var edge_fade: f32;

@@ -153,7 +153,7 @@ impl Gpu {
             // Pre-build the offscreen-layer (`Rgba16Float`) variant alongside pipes that can appear
             // inside animated transitions (e.g. Queue's playing marker or Now Playing controls) so
             // opening overlays never stalls the render thread on first use.
-            if target != LAYER && matches!(p, Pipe::Morph | Pipe::Bars | Pipe::Ribbon | Pipe::Stage | Pipe::Ripple) {
+            if !cfg!(target_os = "android") && target != LAYER && matches!(p, Pipe::Morph | Pipe::Bars | Pipe::Ribbon | Pipe::Stage | Pipe::Ripple) {
                 push_one(LAYER, p);
             }
         }
@@ -179,8 +179,9 @@ impl Gpu {
                 jobs.push(vec![pair]);
             }
         }
-        // Headless snapshots build synchronously on demand so every effect is ready immediately.
-        if crate::app::is_headless() {
+        // Some Mali drivers crash when Glint compiles pipelines on worker threads.
+        // Headless snapshots also need each effect ready before the first draw.
+        if cfg!(target_os = "android") || crate::app::is_headless() {
             for job in jobs {
                 let mut cached_module: Option<(Pipe, wgpu::ShaderModule)> = None;
                 for (target, pipe) in job {
@@ -296,14 +297,13 @@ impl Gpu {
         self.pipes.contains_key(&(format, pipe))
     }
 
-    /// Ensures the offscreen-layer (`Rgba16Float`) variant of `pipe` is built asynchronously
-    /// without stalling the render thread (synchronous only in headless snapshots).
+    /// Use the actual layer format on Android. RUNE can select an 8-bit SDR target.
     pub fn ensure_layer_pipe(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, pipe: Pipe) -> bool {
         self.take_warm();
         if self.pipes.contains_key(&(format, pipe)) {
             return true;
         }
-        if format != LAYER || !LAYER_PIPES.contains(&pipe) {
+        if (!cfg!(target_os = "android") && format != LAYER) || !LAYER_PIPES.contains(&pipe) {
             return false;
         }
         if self.queued.insert((format, pipe)) {

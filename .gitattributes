@@ -2,3 +2,5 @@
 *.png binary
 *.jpg binary
 *.ico binary
+
+packaging/android/rune/*.patch whitespace=-blank-at-eol

@@ -57,6 +57,20 @@ cargo build --release --no-default-features
 
 The binary lands at `target/release/glint` (`target\release\glint.exe` on Windows). If you want to work on the code, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
+### Android
+
+Use Python 3, Git, the Android SDK and NDK, Kotlin, a JDK and the Rust target for your ABI. For example, to build for arm64 with SDK 36 installed, run the following from the repository root.
+
+```sh
+rustup target add aarch64-linux-android
+cargo install --locked --git https://github.com/anomalyco/rune --rev ff1cd22d94dcc4efc7e9bbd4af41167fc173825d rune-cli
+python3 scripts/build-android.py --abi arm64-v8a --compile-sdk 36
+```
+
+On Windows, `scripts/dist-android.ps1` uses the same helper and keeps the existing signing options. The APK lands in `target/android/glint/`.
+
+The helper stages tracked files and a temporary checkout of the pinned Rune revision under `target/`. It applies the patches in `packaging/android/rune/` before invoking `rune android build`. Calling Rune directly skips these patches. Rebase the patches and update the helper when changing the Rune revision.
+
 ## License
 
 Licensed under [GPL-3.0-only](LICENSE). Third-party notices and bundled font licences are in [NOTICE.md](NOTICE.md). Glint is not affiliated with Yandex.

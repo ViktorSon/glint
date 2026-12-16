@@ -47,7 +47,7 @@ if ($CreateKeystore) {
     Write-Host "Keystore created. Back it up safely and never commit it to git!" -ForegroundColor Yellow
 }
 
-$argsList = @("android", "build", "--manifest-path", ".\crates\glint\Cargo.toml", "--release")
+$argsList = @()
 if ($Abi) {
     $argsList += @("--abi", $Abi)
 }
@@ -65,7 +65,7 @@ if (Test-Path $Keystore) {
     Write-Warning "Keystore not found at $Keystore - building with debug keystore. Pass -CreateKeystore to generate a release key."
 }
 
-& rune @argsList
+& python (Join-Path $PSScriptRoot "build-android.py") @argsList
 if ($LASTEXITCODE -ne 0) {
     throw "rune android build failed with exit code $LASTEXITCODE"
 }

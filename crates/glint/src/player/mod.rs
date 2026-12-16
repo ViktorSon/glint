@@ -97,7 +97,9 @@ impl State {
                         s.prefetch_next();
                     }
                 } else {
-                    s.player.engine_failed = true;
+                    // A route change can temporarily leave Android without an output.
+                    // Let the next track load try again.
+                    s.player.engine_failed = !cfg!(target_os = "android");
                     s.player.pending_load = None;
                     let text = s.tr(S::NoAudioDevice);
                     s.toast(text);

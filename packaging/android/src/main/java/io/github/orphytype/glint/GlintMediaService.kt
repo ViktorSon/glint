@@ -32,7 +32,7 @@ class GlintMediaService : Service() {
 
     private var mediaSession: MediaSession? = null
 
-    private val audio by lazy { getSystemService(AudioManager::class.java)!! }
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
     private var hasFocus = false
     private var resumeOnGain = false
     private val focus by lazy {
@@ -75,12 +75,12 @@ class GlintMediaService : Service() {
         val requested = hasFocus || resumeOnGain
         hasFocus = false
         resumeOnGain = false
-        if (requested) audio.abandonAudioFocusRequest(focus)
+        if (requested) audio?.abandonAudioFocusRequest(focus)
     }
 
     private fun requestFocus(): Boolean {
         if (!hasFocus) {
-            hasFocus = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            hasFocus = audio?.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
         return hasFocus
     }
@@ -128,6 +128,7 @@ class GlintMediaService : Service() {
             override fun onSkipToNext() = nativeOnCommand(CMD_NEXT, 0L)
             override fun onSkipToPrevious() = nativeOnCommand(CMD_PREV, 0L)
             override fun onStop() {
+                cachedPlaying = false
                 abandonFocus()
                 nativeOnCommand(CMD_STOP, 0L)
             }
@@ -136,7 +137,7 @@ class GlintMediaService : Service() {
         session.isActive = true
         mediaSession = session
         instance = this
-        audio.registerAudioDeviceCallback(outputs, null)
+        audio?.registerAudioDeviceCallback(outputs, null)
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(noisy, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -166,7 +167,7 @@ class GlintMediaService : Service() {
 
     override fun onDestroy() {
         instance = null
-        audio.unregisterAudioDeviceCallback(outputs)
+        audio?.unregisterAudioDeviceCallback(outputs)
         unregisterReceiver(noisy)
         abandonFocus()
         mediaSession?.isActive = false

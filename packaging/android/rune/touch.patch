@@ -122,7 +122,7 @@ index 42159ef..0821aec 100644
 +
 +    pub(in crate::runtime) fn touch_velocity(&self, now: f64) -> f32 {
 +        if cfg!(target_os = "android") {
-+            self.estimate(now, 0.100, 0.010 - TIME_EPS).clamp(-4200.0, 4200.0)
++            self.estimate(now, 0.100, 0.010).clamp(-4200.0, 4200.0)
 +        } else {
 +            self.release_velocity(now)
 +        }
@@ -150,6 +150,6 @@ index 42159ef..0821aec 100644
          }
          let span = t_last - self.t[self.back_idx(count - 1)];
 -        if !span.is_finite() || span <= MIN_TIME_SPAN {
-+        if !span.is_finite() || span <= min_span {
++        if !span.is_finite() || span < min_span {
              return 0.0;
          }

@@ -1,0 +1,70 @@
+name: Android preview
+
+on:
+  push:
+    branches: [android/0.14-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev
+      - run: cargo clippy --release --workspace --all-targets -- -D warnings
+      - if: always()
+        run: cargo clippy --release -p glint --no-default-features -- -D warnings
+      - if: always()
+        run: cargo build --release
+  apk:
+    if: github.repository == 'ViktorSon/glint' && github.ref == 'refs/heads/android/0.14-preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUNE_REV: ff1cd22d94dcc4efc7e9bbd4af41167fc173825d
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Prepare the Android toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.0 --profile minimal --target aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_LATEST_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          if ! command -v kotlinc >/dev/null; then
+            curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.2.21/kotlin-compiler-2.2.21.zip -o "$RUNNER_TEMP/kotlin.zip"
+            unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP"
+            echo "KOTLIN_HOME=$RUNNER_TEMP/kotlinc" >> "$GITHUB_ENV"
+            echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Build Glint Scroll for arm64
+        run: |
+          set -euo pipefail
+          cargo install --locked --git https://github.com/anomalyco/rune --rev "$RUNE_REV" rune-cli
+          python3 scripts/android-fps.py --abi arm64-v8a --compile-sdk 36
+      - name: Verify the signed package and page alignment
+        run: |
+          set -euo pipefail
+          apk=target/android/glint/glint-arm64-v8a.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='io.github.viktorson.glint.scroll'" "$RUNNER_TEMP/badging.txt"
+          unzip -p "$apk" lib/arm64-v8a/libglint.so > "$RUNNER_TEMP/libglint.so"
+          readelf -lW "$RUNNER_TEMP/libglint.so" | awk '$1 == "LOAD" {print; count++; if ($NF != "0x4000" && $NF != "0x10000") bad=1} END {exit (bad || !count)}'
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glint-Scroll-arm64
+          path: target/android/glint/glint-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 7

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.orphytype.glint"
+    package="io.github.viktorson.glint.scroll"
     android:versionCode="1400"
     android:versionName="0.14.0">
 
@@ -19,7 +19,7 @@
 
     <application
         android:name="io.github.orphytype.glint.GlintApp"
-        android:label="Glint"
+        android:label="Glint Scroll"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"

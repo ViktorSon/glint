@@ -45,7 +45,7 @@ jobs:
             echo "KOTLIN_HOME=$RUNNER_TEMP/kotlinc" >> "$GITHUB_ENV"
             echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
           fi
-      - name: Build Glint Scroll for arm64
+      - name: Build Glint Preview for arm64
         run: |
           set -euo pipefail
           cargo install --locked --git https://github.com/anomalyco/rune --rev "$RUNE_REV" rune-cli
@@ -58,13 +58,13 @@ jobs:
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/zipalign" -c -P 16 4 "$apk"
           "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
-          grep -F "package: name='io.github.viktorson.glint.scroll'" "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='io.github.viktorson.glint.preview'" "$RUNNER_TEMP/badging.txt"
           unzip -p "$apk" lib/arm64-v8a/libglint.so > "$RUNNER_TEMP/libglint.so"
           readelf -lW "$RUNNER_TEMP/libglint.so" | awk '$1 == "LOAD" {print; count++; if ($NF != "0x4000" && $NF != "0x10000") bad=1} END {exit (bad || !count)}'
           sha256sum "$apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: Glint-Scroll-arm64
+          name: Glint-Preview-arm64
           path: target/android/glint/glint-arm64-v8a.apk
           if-no-files-found: error
           retention-days: 7

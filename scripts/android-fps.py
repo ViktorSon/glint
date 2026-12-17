@@ -70,6 +70,9 @@ def main():
         subprocess.run(["git", "-c", "core.autocrlf=false", "checkout", "--detach", REV], cwd=rune, check=True)
         for patch in sorted(OVERLAY.glob("*.patch")):
             subprocess.run(["git", "apply", patch], cwd=rune, check=True)
+        trackpad = (rune / "crates/rune/src/runtime/scroll/trackpad.rs").read_text(encoding="utf-8")
+        if "record_touch" not in trackpad or "estimate(now, 0.100, 0.010)" not in trackpad:
+            raise RuntimeError("The Android touch patch did not land in the Rune checkout.")
         prepare_renderer(rune)
         stage_glint(app, rune)
         subprocess.run(
